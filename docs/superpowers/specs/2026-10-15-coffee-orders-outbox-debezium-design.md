@@ -18,7 +18,7 @@ Scope: `kafka-core/events-producer`, `kafka-core/docker-compose.yml`, `kafka-cor
 <a id="3-design"></a>
 ## 3. <a name="h-03-design"><img src="images/icons/heading/2026-10-15-coffee-orders-outbox-debezium-design/03-design.svg" height="36" align="middle" alt="Design"></a>
 
-### 3.1 Flow
+### <span style="color:hsl(20,80%,58%)">3.1 Flow</span>
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ flowchart LR
     T --> CA[events-consumer-a/-b<br/>unchanged]
 ```
 
-### 3.2 Database (producer-owned schema `coffee`, Flyway)
+### <span style="color:hsl(80,80%,50%)">3.2 Database (producer-owned schema `coffee`, Flyway)</span>
 
 Same PostgreSQL instance and database (`library`) as the consumers, separate schema and Flyway history, so the producer owns its tables.
 
@@ -58,7 +58,7 @@ CREATE TABLE outbox_event (
 
 Column names `id`, `aggregatetype`, `aggregateid`, `payload` are the Event Router's defaults.
 
-### 3.3 Producer code (`com.learnkafka.coffee`)
+### <span style="color:hsl(300,70%,60%)">3.3 Producer code (`com.learnkafka.coffee`)</span>
 
 | Class | Role |
 |---|---|
@@ -74,7 +74,7 @@ Column names `id`, `aggregatetype`, `aggregateid`, `payload` are the Event Route
 - ***Partition count*** — `app.coffee.partitions: 3` (the VIP rule needs it: non-VIP orders hash over 1..n-1). At startup the app compares it with the topic (Admin client, short timeout): fewer partitions on the topic than configured → fail fast (Debezium would be told to write to a partition that doesn't exist); more → warning; Kafka unreachable → warning, start anyway (the point of the outbox is not to depend on Kafka at write time).
 - ***Schema Registry is still needed at write time*** (first use of the schema; cached after). Documented as the remaining dependency; storing schema-less Avro instead would force changes on every consumer.
 
-### 3.4 Kafka Connect
+### <span style="color:hsl(165,80%,45%)">3.4 Kafka Connect</span>
 
 - ***Plugin*** — Debezium PostgreSQL connector ***3.7.0.Final*** (current, Maven Central). Confluent Hub only has 3.2.6 and the Connect image has no `curl`, so a one-shot init service (curl image) downloads `debezium-connector-postgres-3.7.0.Final-plugin.tar.gz` once into a named volume that the Connect worker mounts on its plugin path. One Connect worker keeps running both connectors (the existing JDBC sink and the new source).
 - ***PostgreSQL*** — `wal_level=logical`. The `library` user is a superuser in the official image, so it may replicate and create the publication.
@@ -117,13 +117,13 @@ Column names `id`, `aggregatetype`, `aggregateid`, `payload` are the Event Route
   - Option names (`snapshot.mode=no_data`, the `partition` placement) are re-checked against the 3.7 docs and a live run during implementation.
 - ***Topic*** — `kafka-init` creates `coffee-orders` (3 partitions, RF 3) so it exists with enough partitions before Debezium writes `partition_no`.
 
-### 3.5 Delivery semantics
+### <span style="color:hsl(45,80%,50%)">3.5 Delivery semantics</span>
 
 - ***Atomic*** — order and event commit together or not at all.
 - ***At-least-once to Kafka*** — after a Connect crash the connector resumes from its stored WAL position and can resend events. The coffee consumers only log, so duplicates are harmless; the README states this.
 - ***Order*** — WAL order per partition; one connector task.
 
-### 3.6 Consumers
+### <span style="color:hsl(260,60%,65%)">3.6 Consumers</span>
 
 Unchanged: same topic, same key type (String order id), same Avro bytes. New record headers `id`, `event-type`, `correlation-id` are available but not required.
 

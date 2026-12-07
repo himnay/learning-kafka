@@ -19,7 +19,7 @@ Scope: `kafka-core/events-consumer-a` and `kafka-core/events-consumer-b` (identi
 <a id="3-design"></a>
 ## 3. <a name="h-03-design"><img src="images/icons/heading/2026-10-15-library-events-retry-topic-design/03-design.svg" height="36" align="middle" alt="Design"></a>
 
-### 3.1 Topics
+### <span style="color:hsl(20,80%,58%)">3.1 Topics</span>
 
 | Topic | Partitions | Written by | Read by |
 |---|---|---|---|
@@ -30,7 +30,7 @@ Scope: `kafka-core/events-consumer-a` and `kafka-core/events-consumer-b` (identi
 - `library-events.retry` is created by `kafka-init` (RF 3, `min.insync.replicas=2`, like the others) and declared as a `NewTopic` bean, so the apps also work against a bare broker.
 - A forwarded record keeps its ***partition number*** (same as the DLT today), so per-key order is kept ***within*** the retry topic.
 
-### 3.2 Headers
+### <span style="color:hsl(80,80%,50%)">3.2 Headers</span>
 
 | Header | Meaning |
 |---|---|
@@ -43,7 +43,7 @@ The DLT record carries the final `retry-attempt` value, so you can tell "dead-le
 
 Only a record read from the retry topic counts its header: a record on `library-events` that already carries `retry-attempt` (re-driven from the DLT) starts again at 1.
 
-### 3.3 Main listener (changed recoverer only)
+### <span style="color:hsl(300,70%,60%)">3.3 Main listener (changed recoverer only)</span>
 
 - In-place retries stay: `FixedBackOff(1 s, 2)` absorbs blips without leaving the partition.
 - Recoverer, after the in-place attempts:
@@ -52,7 +52,7 @@ Only a record read from the retry topic counts its header: a record on `library-
 - The forward and the consumed offset commit in ***one Kafka transaction*** (`commitRecovered=true`, unchanged).
 - `LibraryEventsService.handleRecovery` is deleted.
 
-### 3.4 `RetryTopicDrainer` (new, `com.learnkafka.retry`)
+### <span style="color:hsl(165,80%,45%)">3.4 `RetryTopicDrainer` (new, `com.learnkafka.retry`)</span>
 
 Triggered by `@Scheduled(fixedDelayString = "${app.retry.interval}")` (`@EnableScheduling` added). One run:
 
@@ -64,7 +64,7 @@ Triggered by `@Scheduled(fixedDelayString = "${app.retry.interval}")` (`@EnableS
 
 Runs never overlap inside one app (single scheduler thread, fixed delay). Both apps run the drainer in the same group, so the retry partitions are split between them like the main topic's.
 
-### 3.5 One record
+### <span style="color:hsl(45,80%,50%)">3.5 One record</span>
 
 Two Kafka transactions at most, on the app's transactional `KafkaTemplate` (`executeInTransaction`):
 
@@ -79,11 +79,11 @@ Crash at any point: the next run resumes at the last committed offset. A record 
 
 Logs of a drained record carry the same MDC fields as the main listener (event type and id). Each run logs one summary line: processed / re-queued / dead-lettered / duration.
 
-### 3.6 Shared routing
+### <span style="color:hsl(260,60%,65%)">3.6 Shared routing</span>
 
 The "retry topic or DLT, and with which attempt number" decision and the two `DeadLetterPublishingRecoverer`s (retry destination, DLT destination) live in one class used by both the main recoverer and the drainer, so the rules can't drift apart.
 
-### 3.7 Configuration
+### <span style="color:hsl(120,60%,45%)">3.7 Configuration</span>
 
 ```yaml
 app:
@@ -97,7 +97,7 @@ app:
 
 Validated at startup (`max-attempts >= 1`, positive durations).
 
-### 3.8 Trade-off (documented)
+### <span style="color:hsl(30,80%,55%)">3.8 Trade-off (documented)</span>
 
 While a record waits in the retry topic, newer events with the same key are processed from the main topic: per-key ***order is not kept across the two topics*** (an UPDATE can overtake its NEW). The README spells this out next to the coffee orders' `@RetryableTopic` (§23), which has the same trade-off but delays by pausing partitions until a due time.
 

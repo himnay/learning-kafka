@@ -35,7 +35,7 @@
 
 ---
 
-### Task 1: `VipPartitionRule`
+### <span style="color:hsl(20,80%,58%)">Task 1: `VipPartitionRule`</span>
 
 **Files:**
 - Create: `kafka-core/events-producer/src/main/java/com/learnkafka/coffee/VipPartitionRule.java`
@@ -59,7 +59,7 @@
 - [ ] **Step 4: Run to verify they pass** — expected `Tests run: 5, Failures: 0`.
 - [ ] **Step 5: Commit** — `feat(kafka-core): VIP partition rule as a plain function`
 
-### Task 2: Producer database plumbing
+### <span style="color:hsl(80,80%,50%)">Task 2: Producer database plumbing</span>
 
 **Files:**
 - Modify: `kafka-core/events-producer/pom.xml` — add `spring-boot-starter-jdbc`, `postgresql` (runtime), `spring-boot-flyway`, `flyway-core`, `flyway-database-postgresql`; test: `testcontainers-postgresql`, `spring-boot-testcontainers` (same artifacts the consumer pom uses, versions from the parent BOM)
@@ -86,7 +86,7 @@
 - [ ] **Step 4: Run the module's whole suite** — `mvn -B -pl events-producer -am test`. Expected: BUILD SUCCESS (the 36 existing tests + the new one).
 - [ ] **Step 5: Commit** — `build(kafka-core): producer gets its own coffee schema (Flyway, PostgreSQL)`
 
-### Task 3: Outbox write path replaces the coffee `KafkaTemplate`
+### <span style="color:hsl(300,70%,60%)">Task 3: Outbox write path replaces the coffee `KafkaTemplate`</span>
 
 **Files:**
 - Create in `kafka-core/events-producer/src/main/java/com/learnkafka/coffee/`: `CoffeeOrdersController.java`, `CoffeeOrderService.java`, `CoffeeOrderRepository.java`, `OutboxRepository.java`, `OutboxEvent.java`, `CoffeeOrderPayloadSerializer.java`, `CoffeeTopicCheck.java`
@@ -143,7 +143,7 @@
 - [ ] **Step 4: Run the module's whole suite** — `mvn -B -pl events-producer -am test`. Expected: BUILD SUCCESS.
 - [ ] **Step 5: Commit** — `feat(kafka-core): coffee orders go through a transactional outbox`
 
-### Task 4: Debezium in docker compose, end-to-end check, docs
+### <span style="color:hsl(165,80%,45%)">Task 4: Debezium in docker compose, end-to-end check, docs</span>
 
 **Files:**
 - Create: `kafka-core/connect/coffee-outbox-debezium.json` — spec §3.4's JSON with `publication.autocreate.mode` set to `all_tables`

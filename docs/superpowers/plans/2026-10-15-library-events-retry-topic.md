@@ -33,7 +33,7 @@
 
 ---
 
-### Task 1: `RetryProperties` and `RetryRouter`
+### <span style="color:hsl(20,80%,58%)">Task 1: `RetryProperties` and `RetryRouter`</span>
 
 **Files:**
 - Create: `kafka-core/events-consumer-a/src/main/java/com/learnkafka/retry/RetryProperties.java`
@@ -85,7 +85,7 @@ Expected: compilation failure — `RetryRouter` / `RetryProperties` do not exist
 
 - [ ] **Step 5: Commit** — `feat(kafka-core): RetryRouter decides retry topic or DLT by attempt header`
 
-### Task 2: Main listener forwards to the retry topic; `handleRecovery` removed
+### <span style="color:hsl(80,80%,50%)">Task 2: Main listener forwards to the retry topic; `handleRecovery` removed</span>
 
 **Files:**
 - Modify: `kafka-core/events-consumer-a/src/main/java/com/learnkafka/config/LibraryEventsConsumerConfig.java` (recoverer, new beans, drop the `LibraryEventsService` field)
@@ -125,7 +125,7 @@ Expected: BUILD SUCCESS; the existing DLT tests in `LibraryEventsConsumerIntegra
 
 - [ ] **Step 5: Commit** — `feat(kafka-core): recoverable failures go to library-events.retry instead of looping`
 
-### Task 3: `RetryTopicDrainer`
+### <span style="color:hsl(300,70%,60%)">Task 3: `RetryTopicDrainer`</span>
 
 **Files:**
 - Create: `kafka-core/events-consumer-a/src/main/java/com/learnkafka/retry/RetryTopicDrainer.java`
@@ -196,7 +196,7 @@ a failure of the second transaction propagates: drainOnce logs it and returns th
 
 - [ ] **Step 5: Commit** — `feat(kafka-core): scheduled drain of library-events.retry with max attempts`
 
-### Task 4: consumer-b, documentation, end-to-end check
+### <span style="color:hsl(165,80%,45%)">Task 4: consumer-b, documentation, end-to-end check</span>
 
 **Files:**
 - Copy to `kafka-core/events-consumer-b/src/...` every file created or changed under `kafka-core/events-consumer-a/src/` in Tasks 1–3, except `application.yml`; apply the same `app.retry` block to `kafka-core/events-consumer-b/src/main/resources/application.yml`.

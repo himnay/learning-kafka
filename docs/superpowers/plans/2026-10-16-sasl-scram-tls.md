@@ -35,7 +35,7 @@
 
 ---
 
-### Task 1: Certificates, the `EXTERNAL` listener and SCRAM users (docker compose)
+### <span style="color:hsl(20,80%,58%)">Task 1: Certificates, the `EXTERNAL` listener and SCRAM users (docker compose)</span>
 
 **Files:**
 - Create: `kafka-core/certs/.gitignore` (`*` and `!.gitignore`) — the directory must exist and belong to the user, or docker creates it as root and `kafka-certs` (uid 1000) can't write
@@ -53,7 +53,7 @@
 - [ ] **Step 3: Throwaway broker with the same listener settings** — one `cp-kafka:8.3.2` KRaft node in a throwaway container (its own name, host port 19092 and `CLUSTER_ID`) with the shared env above, `EXTERNAL://0.0.0.0:19092` advertised as `localhost:19092`, keystore `kafka-1.keystore.p12` mounted read-only. Create a SCRAM user over its internal listener (same `kafka-configs` command). Expected: `openssl s_client -connect localhost:19092 -CAfile kafka-core/certs/ca.crt </dev/null` → `Verify return code: 0 (ok)` (openssl on the host); `kafka-broker-api-versions` over the internal listener works.
 - [ ] **Step 4: Commit and push** — `feat(kafka-core): SASL/SCRAM over TLS on the host listener (compose)`; stage only this task's hunks of `docker-compose.yml`.
 
-### Task 2: Clients use SASL_SSL; tests stay plaintext
+### <span style="color:hsl(80,80%,50%)">Task 2: Clients use SASL_SSL; tests stay plaintext</span>
 
 **Files:**
 - Modify: `kafka-core/events-producer/src/main/resources/application.yml`, `kafka-core/events-consumer-a/src/main/resources/application.yml`, `kafka-core/events-consumer-b/src/main/resources/application.yml`, `kafka-stream/orders-streams-app/src/main/resources/application.yml` — under `spring.kafka`: `security.protocol: SASL_SSL`; `ssl.trust-store-location: file:${KAFKA_TRUSTSTORE:<module default>}`, `ssl.trust-store-password: ${KAFKA_TRUSTSTORE_PASSWORD:kafka-dev-secret}`, `ssl.trust-store-type: PKCS12`; `properties.sasl.mechanism: SCRAM-SHA-512`; `properties.sasl.jaas.config: org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_USERNAME:<app user>}" password="${KAFKA_PASSWORD:<app password>}";` (consumer-a and -b both use `events-consumer`)
@@ -83,7 +83,7 @@
 - [ ] **Step 4: Run every suite** — `mvn -B -f kafka-core/pom.xml test` and `mvn -B -f kafka-stream/pom.xml test`. Expected: BUILD SUCCESS for both (tests use plaintext embedded / Testcontainers brokers).
 - [ ] **Step 5: Commit and push** — `feat: apps connect with SASL_SSL + SCRAM-SHA-512; tests stay plaintext`; stage only this task's hunks of the two user-edited `application.yml` files.
 
-### Task 3: End-to-end on the throwaway broker, docs
+### <span style="color:hsl(300,70%,60%)">Task 3: End-to-end on the throwaway broker, docs</span>
 
 **Files:**
 - Modify: `kafka-core/README.md` — §30 rewritten from "Enabling TLS" into what is implemented (listeners table, `kafka-certs` and the files, SCRAM users, client config and env vars, verification commands with the real output from this task, how mutual TLS and ACLs would differ); §3 listener table; §18 configuration; §19 running (`kafka-certs`, regenerating = delete `certs/*` except `.gitignore`, then `docker compose up -d`)

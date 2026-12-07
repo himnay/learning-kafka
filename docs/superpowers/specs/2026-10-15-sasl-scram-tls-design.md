@@ -22,7 +22,7 @@ Every listener is `PLAINTEXT`. README §30 only describes how TLS could be enabl
 <a id="3-design"></a>
 ## 3. <a name="h-03-design"><img src="images/icons/heading/2026-10-15-sasl-scram-tls-design/03-design.svg" height="36" align="middle" alt="Design"></a>
 
-### 3.1 Listeners
+### <span style="color:hsl(20,80%,58%)">3.1 Listeners</span>
 
 | Listener | Protocol | Change |
 |---|---|---|
@@ -32,7 +32,7 @@ Every listener is `PLAINTEXT`. README §30 only describes how TLS could be enabl
 
 TLS is ***server-authenticated only*** (`ssl.client.auth=none`): the client checks the broker's certificate, the broker checks the client's SCRAM password. Mutual TLS is documented as the alternative, not built.
 
-### 3.2 Certificates (dev CA)
+### <span style="color:hsl(80,80%,50%)">3.2 Certificates (dev CA)</span>
 
 A one-shot `kafka-certs` service (the `cp-kafka` image: it has `keytool`) runs before the brokers and, ***only if the files are missing***, writes to `kafka-core/certs/` (bind mount, git-ignored):
 
@@ -45,7 +45,7 @@ A one-shot `kafka-certs` service (the `cp-kafka` image: it has `keytool`) runs b
 - Hostname verification stays on (`ssl.endpoint.identification.algorithm=https`, the client default): the brokers advertise `localhost`, which is in every certificate.
 - Store passwords are dev constants from compose environment defaults, documented as such.
 
-### 3.3 Users
+### <span style="color:hsl(300,70%,60%)">3.3 Users</span>
 
 `kafka-init` creates the SCRAM-SHA-512 credentials through the internal listener (`kafka-configs --alter --add-config 'SCRAM-SHA-512=[password=…]' --entity-type users`), idempotently:
 
@@ -57,7 +57,7 @@ A one-shot `kafka-certs` service (the `cp-kafka` image: it has `keytool`) runs b
 
 Authentication only: no authorizer, no ACLs — an authenticated user can still do anything. The README says so and shows what ACLs would add.
 
-### 3.4 Client apps
+### <span style="color:hsl(165,80%,45%)">3.4 Client apps</span>
 
 Every app's `application.yml`:
 
@@ -79,11 +79,11 @@ spring:
 - The default truststore path is relative to the module directory (the IDE's and Maven's working directory); `KAFKA_TRUSTSTORE` overrides it.
 - Schema Registry stays plain HTTP (out of scope).
 
-### 3.5 Tests
+### <span style="color:hsl(45,80%,50%)">3.5 Tests</span>
 
 Unit and integration tests keep running against plaintext embedded Kafka / Testcontainers brokers. Each module gets `src/test/resources/config/application.yml` with `spring.kafka.security.protocol: PLAINTEXT` (Spring Boot loads `classpath:config/application.yml` on top of `classpath:application.yml`, so only tests see it).
 
-### 3.6 Verification (docker compose, recorded in the README)
+### <span style="color:hsl(260,60%,65%)">3.6 Verification (docker compose, recorded in the README)</span>
 
 1. `openssl s_client -connect localhost:9092 -CAfile kafka-core/certs/ca.crt` → `Verify return code: 0 (ok)`.
 2. All four apps start, produce and consume over `SASL_SSL` (library event end to end, coffee order, a Streams query).
