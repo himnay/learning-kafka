@@ -3,17 +3,20 @@
 Status: design approved 2026-10-15 — spec for review.
 Scope: `kafka-core/events-producer`, `kafka-core/docker-compose.yml`, `kafka-core/connect/`, READMEs. Consumers are unchanged.
 
-## 1. What the user asked for
+<a id="1-what-the-user-asked-for"></a>
+## 1. <a name="h-01-what-the-user-asked-for"><img src="images/icons/heading/2026-10-15-coffee-orders-outbox-debezium-design/01-what-the-user-asked-for.svg" height="36" align="middle" alt="What the user asked for"></a>
 
 - Use the ***outbox pattern*** on the producer side of `kafka-core`.
 - Chosen scope: ***coffee orders, full pattern*** — the producer stores the order and the event in one database transaction, and something else publishes the event.
 - Chosen relay: ***Debezium*** (change data capture from the PostgreSQL write-ahead log), not an in-app polling job.
 
-## 2. Today
+<a id="2-today"></a>
+## 2. <a name="h-02-today"><img src="images/icons/heading/2026-10-15-coffee-orders-outbox-debezium-design/02-today.svg" height="36" align="middle" alt="Today"></a>
 
 `POST /v1/coffee-orders` builds a `CoffeeOrder` (Avro) and sends it straight to `coffee-orders` through its own `KafkaTemplate` with `CoffeeVipPartitioner` (VIP customers → partition 0, everyone else hashed over partitions 1..n-1). The producer has no database. If Kafka is down the order is lost after the HTTP 201; if the app crashes between "decide" and "send" nothing records that the order existed.
 
-## 3. Design
+<a id="3-design"></a>
+## 3. <a name="h-03-design"><img src="images/icons/heading/2026-10-15-coffee-orders-outbox-debezium-design/03-design.svg" height="36" align="middle" alt="Design"></a>
 
 ### 3.1 Flow
 
@@ -124,7 +127,8 @@ Column names `id`, `aggregatetype`, `aggregateid`, `payload` are the Event Route
 
 Unchanged: same topic, same key type (String order id), same Avro bytes. New record headers `id`, `event-type`, `correlation-id` are available but not required.
 
-## 4. Testing
+<a id="4-testing"></a>
+## 4. <a name="h-04-testing"><img src="images/icons/heading/2026-10-15-coffee-orders-outbox-debezium-design/04-testing.svg" height="36" align="middle" alt="Testing"></a>
 
 - ***Unit*** — `VipPartitionRule` (the old partitioner cases: VIP → 0, non-VIP never 0, same key → same partition, 1 partition → 0); `CoffeeOrdersController` (201 with the order and metadata, 400 on a blank name).
 - ***Integration*** — `CoffeeOutboxIntegrationTest`: Spring Boot + Testcontainers PostgreSQL started with `wal_level=logical` + mock Schema Registry. Before the request it creates a logical replication slot with the `test_decoding` plugin; after `POST` it reads the slot — exactly what Debezium will see — and asserts:
@@ -135,13 +139,15 @@ Unchanged: same topic, same key type (String order id), same Avro bytes. New rec
 - ***Producer test set-up*** — the app now has a datasource, so the producer's Spring Boot tests get a shared Testcontainers PostgreSQL configuration (Docker becomes required for them, as it already is for the consumer tests).
 - ***End to end*** (docker compose, run once during implementation and recorded in the README): POST an order for `Ada` and one for `Linus` → both on `coffee-orders` (Ada on partition 0) with headers `id`, `event-type`, `correlation-id` → consumer logs them. Then: stop Kafka Connect, POST another order (201), start Connect → the order arrives.
 
-## 5. Documentation
+<a id="5-documentation"></a>
+## 5. <a name="h-05-documentation"><img src="images/icons/heading/2026-10-15-coffee-orders-outbox-debezium-design/05-documentation.svg" height="36" align="middle" alt="Documentation"></a>
 
 - `kafka-core/README.md`: new last section "Transactional outbox for coffee orders (Debezium)" (flow, tables, connector config, delete-in-the-same-transaction, slot and WAL notes, how to inspect the slot, at-least-once); §9 producers (coffee section); §22 Kafka Connect (second connector); §25 (VIP rule now applied through `partition_no`); §18 configuration; §19 running (plugin init, `wal_level`, slot clean-up when tearing down); §31 tests.
 - Root `README.md`: coffee-orders API note, module details, test counts.
 - Insomnia: unchanged requests; descriptions mention the outbox.
 
-## 6. Out of scope
+<a id="6-out-of-scope"></a>
+## 6. <a name="h-06-out-of-scope"><img src="images/icons/heading/2026-10-15-coffee-orders-outbox-debezium-design/06-out-of-scope.svg" height="36" align="middle" alt="Out of scope"></a>
 
 - Outbox for library events or key routing.
 - Exactly-once source delivery (Kafka Connect KIP-618).

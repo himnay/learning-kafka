@@ -1,6 +1,7 @@
 # <span style="color:hsl(304,80%,58%)">events-consumer-a / events-consumer-b — Kafka → PostgreSQL, retries, share groups</span>
 
-## <span style="color:hsl(139,80%,58%)">Table of contents</span>
+<a id="table-of-contents"></a>
+## <span style="color:hsl(139,80%,58%)"><a name="h-00-table-of-contents"><img src="images/icons/heading/README/00-table-of-contents.svg" height="36" align="middle" alt="Table of contents"></a></span>
 
 1. 🧭 [Overview](#1-overview)
 2. 📥 [Consumers](#2-consumers)
@@ -42,7 +43,7 @@ The cluster, Schema Registry and security live in the [kafka-core README](../REA
 ---
 
 <a id="1-overview"></a>
-## <span style="color:hsl(230,80%,58%)">1. 🧭 Overview</span>
+## <span style="color:hsl(230,80%,58%)">1. 🧭 <a name="h-01-overview"><img src="images/icons/heading/README/01-overview.svg" height="36" align="middle" alt="Overview"></a></span>
 
 | Reads | Group | Does | Section |
 |---|---|---|---|
@@ -65,7 +66,7 @@ mvn spring-boot:run -pl kafka-core/events-consumer-a -Dspring-boot.run.profiles=
 ---
 
 <a id="2-consumers"></a>
-## <span style="color:hsl(304,80%,58%)">2. 📥 Consumers</span>
+## <span style="color:hsl(304,80%,58%)">2. 📥 <a name="h-02-consumers"><img src="images/icons/heading/README/02-consumers.svg" height="36" align="middle" alt="Consumers"></a></span>
 
 ### <span style="color:hsl(54,80%,50%)">`LibraryEventsConsumer` → `LibraryEventsService` (events-consumer-a / -b)</span>
 
@@ -159,7 +160,7 @@ The coffee flow differs on the producer side: `CoffeeOrderService` serializes th
 ---
 
 <a id="3-base-event-on-the-consumer-side"></a>
-## <span style="color:hsl(26,80%,58%)">3. 🧱 Base event on the consumer side</span>
+## <span style="color:hsl(26,80%,58%)">3. 🧱 <a name="h-03-base-event-on-the-consumer-side"><img src="images/icons/heading/README/03-base-event-on-the-consumer-side.svg" height="36" align="middle" alt="Base event on the consumer side"></a></span>
 
 Every event carries the base-event metadata (`eventId`, `eventType`, `eventVersion`, `occurredAt`, `source`, `correlationId`), defined in the shared `schemas` module and stamped by the producer: [events-producer §3](../events-producer/README.md#3-base-event-common-metadata-for-every-event).
 
@@ -184,7 +185,7 @@ Real consumer log, one record, three lines — all tagged with the same event:
 ---
 
 <a id="4-two-consumers-one-group-consumer-a-and-consumer-b"></a>
-## <span style="color:hsl(195,80%,58%)">4. 👥 Two consumers, one group: consumer-a and consumer-b</span>
+## <span style="color:hsl(195,80%,58%)">4. 👥 <a name="h-04-two-consumers-one-group-consumer-a-and-consumer-b"><img src="images/icons/heading/README/04-two-consumers-one-group-consumer-a-and-consumer-b.svg" height="36" align="middle" alt="Two consumers, one group: consumer-a and consumer-b"></a></span>
 
 | | consumer-a | consumer-b |
 |---|---|---|
@@ -228,7 +229,7 @@ Start consumer-a again and the partitions are shared once more. Coffee orders sp
 ---
 
 <a id="5-kafka-transactions"></a>
-## <span style="color:hsl(320,80%,58%)">5. 🔁 Kafka transactions</span>
+## <span style="color:hsl(320,80%,58%)">5. 🔁 <a name="h-05-kafka-transactions"><img src="images/icons/heading/README/05-kafka-transactions.svg" height="36" align="middle" alt="Kafka transactions"></a></span>
 
 Turned on by one property in each library consumer app:
 
@@ -274,7 +275,7 @@ sequenceDiagram
 ---
 
 <a id="6-idempotent-consumer"></a>
-## <span style="color:hsl(229,80%,58%)">6. 🪪 Idempotent consumer</span>
+## <span style="color:hsl(229,80%,58%)">6. 🪪 <a name="h-06-idempotent-consumer"><img src="images/icons/heading/README/06-idempotent-consumer.svg" height="36" align="middle" alt="Idempotent consumer"></a></span>
 
 Two different problems, two different fixes:
 
@@ -314,7 +315,7 @@ docker exec kafka-core-postgres psql -U library -d library \
 ---
 
 <a id="7-error-handling-retries-recovery-dead-letter-topic"></a>
-## <span style="color:hsl(31,80%,58%)">7. ⚠️ Error handling: retries, recovery, dead-letter topic</span>
+## <span style="color:hsl(31,80%,58%)">7. ⚠️ <a name="h-07-error-handling-retries-recovery-dead-letter-topic"><img src="images/icons/heading/README/07-error-handling-retries-recovery-dead-letter-topic.svg" height="36" align="middle" alt="Error handling: retries, recovery, dead-letter topic"></a></span>
 
 With a transactional container, a failed record ***rolls the Kafka transaction back***, and Spring Kafka's [`DefaultAfterRollbackProcessor`][DefaultAfterRollbackProcessor] (not the `DefaultErrorHandler`) decides what happens next. It wraps a [`BackOff`][BackOff] policy and a [`ConsumerRecordRecoverer`][ConsumerRecordRecoverer]:
 
@@ -412,7 +413,7 @@ app:
 ---
 
 <a id="8-manual-offset-commits"></a>
-## <span style="color:hsl(84,80%,58%)">8. ✋ Manual offset commits</span>
+## <span style="color:hsl(84,80%,58%)">8. ✋ <a name="h-08-manual-offset-commits"><img src="images/icons/heading/README/08-manual-offset-commits.svg" height="36" align="middle" alt="Manual offset commits"></a></span>
 
 A second, intentionally minimal listener, `LibraryEventsConsumerManualOffset` ([`@Profile("manual-offset")`][Profile]; the default `LibraryEventsConsumer` is `@Profile("!manual-offset")`, so the two never run together), demonstrates the other end of the offset-commit spectrum:
 
@@ -456,7 +457,7 @@ With [`AcknowledgingMessageListener`][AcknowledgingMessageListener] + `MANUAL_IM
 ---
 
 <a id="9-delivery-semantics"></a>
-## <span style="color:hsl(158,80%,58%)">9. 🎯 Delivery semantics, concretely</span>
+## <span style="color:hsl(158,80%,58%)">9. 🎯 <a name="h-09-delivery-semantics-concretely"><img src="images/icons/heading/README/09-delivery-semantics-concretely.svg" height="36" align="middle" alt="Delivery semantics, concretely"></a></span>
 
 - ***Producer → broker*** — no duplicates from retries (`acks=all` + idempotence): [events-producer §9](../events-producer/README.md#9-delivery-semantics).
 - ***Broker → consumer: at-least-once delivery.*** A record can be delivered again if the app dies between the database commit and the Kafka offset commit.
@@ -468,7 +469,7 @@ With [`AcknowledgingMessageListener`][AcknowledgingMessageListener] + `MANUAL_IM
 ---
 
 <a id="10-database-and-flyway-migrations"></a>
-## <span style="color:hsl(14,80%,58%)">10. 🗄️ Database and Flyway migrations</span>
+## <span style="color:hsl(14,80%,58%)">10. 🗄️ <a name="h-10-database-and-flyway-migrations"><img src="images/icons/heading/README/10-database-and-flyway-migrations.svg" height="36" align="middle" alt="Database and Flyway migrations"></a></span>
 
 ***Flyway owns the schema*** (`events-consumer-*/src/main/resources/db/migration`), and Hibernate only checks it (`ddl-auto: validate`) — the app fails fast at startup if the entities and tables disagree.
 
@@ -500,7 +501,7 @@ processed_at   TIMESTAMPTZ DEFAULT now()
 ---
 
 <a id="11-data-replication-with-kafka-connect-and-reconciliation"></a>
-## <span style="color:hsl(280,80%,58%)">11. 🔄 Data replication with Kafka Connect, and reconciliation</span>
+## <span style="color:hsl(280,80%,58%)">11. 🔄 <a name="h-11-data-replication-with-kafka-connect-and-reconciliation"><img src="images/icons/heading/README/11-data-replication-with-kafka-connect-and-reconciliation.svg" height="36" align="middle" alt="Data replication with Kafka Connect, and reconciliation"></a></span>
 
 A ***Kafka Connect JDBC sink connector*** reads `library-events` and writes every record into a PostgreSQL table called `events`. (The same Connect worker also runs a Debezium ***source*** connector, the coffee-orders outbox — [events-producer §8](../events-producer/README.md#8-transactional-outbox-for-coffee-orders-debezium).) No Spring Boot service is involved — the connector is just configuration ([`connect/library-events-jdbc-sink.json`](../connect/library-events-jdbc-sink.json)). The table is a raw copy of ***what was sent***; the consumers' `processed_event` table records ***what was processed***. Comparing the two is reconciliation. Background: the wiki note *Kafka Connect* (connectors, workers, converters, SMTs, DLQ).
 
@@ -588,7 +589,7 @@ docker exec kafka-core-kafka-1 kafka-consumer-groups --bootstrap-server kafka-1:
 ---
 
 <a id="12-non-blocking-retry-topics-retryabletopic"></a>
-## <span style="color:hsl(18,80%,58%)">12. 🔁 Non-blocking retry topics (`@RetryableTopic`)</span>
+## <span style="color:hsl(18,80%,58%)">12. 🔁 <a name="h-12-non-blocking-retry-topics-retryabletopic"><img src="images/icons/heading/README/12-non-blocking-retry-topics-retryabletopic.svg" height="36" align="middle" alt="Non-blocking retry topics (@RetryableTopic)"></a></span>
 
 Library events retry ***in place*** (the partition waits — [§7](#7-error-handling-retries-recovery-dead-letter-topic)). Coffee orders show the other approach, ***error-handling pattern 3***: a failed record is moved to a ***retry topic*** and retried later, while the main topic keeps flowing.
 
@@ -619,7 +620,7 @@ coffee-orders ──fail──▶ coffee-orders-retry-0 (≥1 s) ──fail─�
 ---
 
 <a id="13-share-groups-kafka-as-a-queue"></a>
-## <span style="color:hsl(36,80%,58%)">13. 🧺 Share groups: Kafka as a queue</span>
+## <span style="color:hsl(36,80%,58%)">13. 🧺 <a name="h-13-share-groups-kafka-as-a-queue"><img src="images/icons/heading/README/13-share-groups-kafka-as-a-queue.svg" height="36" align="middle" alt="Share groups: Kafka as a queue"></a></span>
 
 A ***share group*** (KIP-932, "Queues for Kafka" — GA in Kafka 4.2, as of 2026) reads the same `coffee-orders` topic as a ***work queue***: the `coffee-baristas` group has 2 barista threads in each consumer app (4 in total), and every order is made by exactly one of them.
 
@@ -659,7 +660,7 @@ The members' assignments ***overlap*** (partition 2 was given to two barista con
 ---
 
 <a id="14-compacted-latest-state-topic"></a>
-## <span style="color:hsl(72,80%,58%)">14. 🗜️ Compacted "latest state" topic</span>
+## <span style="color:hsl(72,80%,58%)">14. 🗜️ <a name="h-14-compacted-latest-state-topic"><img src="images/icons/heading/README/14-compacted-latest-state-topic.svg" height="36" align="middle" alt="Compacted &quot;latest state&quot; topic"></a></span>
 
 After saving an event, the consumer publishes the ***current state*** to `library-book-state`, keyed by the database id:
 
@@ -674,7 +675,7 @@ kafkaTemplate.send(STATE_TOPIC, saved.getLibraryEventId(), LibraryEventEntityMap
 ---
 
 <a id="15-kip-848-consumer-rebalance-protocol"></a>
-## <span style="color:hsl(90,80%,58%)">15. 🆕 KIP-848 consumer rebalance protocol</span>
+## <span style="color:hsl(90,80%,58%)">15. 🆕 <a name="h-15-kip-848-consumer-rebalance-protocol"><img src="images/icons/heading/README/15-kip-848-consumer-rebalance-protocol.svg" height="36" align="middle" alt="KIP-848 consumer rebalance protocol"></a></span>
 
 consumer-b sets `spring.kafka.consumer.properties.group.protocol: consumer` — the ***next-generation rebalance protocol*** (GA in Kafka 4.0, opt-in as of 2026). consumer-a stays on `classic`, so the same groups run ***both protocols at once***.
 
@@ -697,7 +698,7 @@ events-consumer-b-0          library-events:0,1    library-events:0,1    true
 ---
 
 <a id="16-replaying-records-with-seek"></a>
-## <span style="color:hsl(108,80%,58%)">16. ⏪ Replaying records with seek</span>
+## <span style="color:hsl(108,80%,58%)">16. ⏪ <a name="h-16-replaying-records-with-seek"><img src="images/icons/heading/README/16-replaying-records-with-seek.svg" height="36" align="middle" alt="Replaying records with seek"></a></span>
 
 Kafka keeps records for the retention period, so a consumer can ***re-read*** them by moving its position. `LibraryEventsConsumer` extends `AbstractConsumerSeekAware` (Spring Kafka gives it a seek callback per assigned partition), and `ReplayController` exposes it:
 
@@ -715,7 +716,7 @@ curl -X POST 'localhost:8081/v1/library-events/replay?timestamp=1760000000000'  
 ---
 
 <a id="17-consumer-concepts"></a>
-## <span style="color:hsl(40,80%,58%)">17. 📚 Consumer concepts, and where these apps use them</span>
+## <span style="color:hsl(40,80%,58%)">17. 📚 <a name="h-17-consumer-concepts-and-where-these-apps-use-them"><img src="images/icons/heading/README/17-consumer-concepts-and-where-these-apps-use-them.svg" height="36" align="middle" alt="Consumer concepts, and where these apps use them"></a></span>
 
 The consumer-side topics of the learning notes (`learning-messaging-kafka*.md`, including the slow-consumer runbook), each tied to these apps. Versions: Kafka clients 4.2.2, Spring Kafka 4.1.2, Spring Boot 4.1.2 (as of 2026).
 
@@ -878,7 +879,7 @@ Kafka transactions stop at Kafka. A consumer that writes to a database (or calls
 ---
 
 <a id="18-configuration"></a>
-## <span style="color:hsl(250,80%,58%)">18. ⚙️ Configuration</span>
+## <span style="color:hsl(250,80%,58%)">18. ⚙️ <a name="h-18-configuration"><img src="images/icons/heading/README/18-configuration.svg" height="36" align="middle" alt="Configuration"></a></span>
 
 ***One default configuration, no profiles.*** Each app has a single `application.yml` (no `local`/`prod` sections, no `spring.profiles.active`). Environment-specific values come from environment variables with local defaults: `SCHEMA_REGISTRY_URL` (default `http://localhost:8085`) and `POSTGRES_HOST/PORT/DB/USER/PASSWORD` (default the compose PostgreSQL). The only profile left is the opt-in `manual-offset` demo ([§8](#8-manual-offset-commits)).
 
@@ -950,7 +951,7 @@ spring:
 ---
 
 <a id="19-gotchas"></a>
-## <span style="color:hsl(201,80%,58%)">19. 🪤 Gotchas (Avro 1.12 / Spring Boot 4)</span>
+## <span style="color:hsl(201,80%,58%)">19. 🪤 <a name="h-19-gotchas-avro-1-12-spring-boot-4"><img src="images/icons/heading/README/19-gotchas-avro-1-12-spring-boot-4.svg" height="36" align="middle" alt="Gotchas (Avro 1.12 / Spring Boot 4)"></a></span>
 
 - ***Trusted packages:*** Avro ≥ 1.12.1 ([`ClassSecurityValidator`][ClassSecurityValidator], the fix for the 2025 Avro deserialization CVE) only instantiates [`SpecificRecord`][SpecificRecord] classes from trusted packages. Every app sets `org.apache.avro.SERIALIZABLE_PACKAGES=com.learnkafka.avro,com.learnavro.domain.generated` in `main()`; tests get the same value from Surefire's `systemPropertyVariables` in `kafka-core/pom.xml`. Without it every send fails with `SecurityException: Forbidden com.learnkafka.avro.LibraryEventAvro`.
 - ***Renaming an Avro record*** needs `aliases` in the new schema (or Schema Registry rejects it as incompatible), ***and*** consumers need `specific.avro.value.type`, because the specific reader looks up the Java class by the writer's name ([events-producer §2](../events-producer/README.md#2-the-library-event-libraryeventavsc), [§2](#2-consumers)).
@@ -967,7 +968,7 @@ spring:
 ---
 
 <a id="20-tests"></a>
-## <span style="color:hsl(120,80%,58%)">20. 🧪 Tests</span>
+## <span style="color:hsl(120,80%,58%)">20. 🧪 <a name="h-20-tests"><img src="images/icons/heading/README/20-tests.svg" height="36" align="middle" alt="Tests"></a></span>
 
 No Schema Registry container is needed: tests point `schema.registry.url` at ***`mock://...`***, Confluent's in-memory registry shared by every serializer/deserializer in the JVM with the same scope. The library consumers and the producer (coffee outbox) also use a real ***PostgreSQL Testcontainer*** (`TestcontainersConfiguration`, [`@ServiceConnection`][ServiceConnection]), so Flyway runs the production migrations in every test run.
 
@@ -990,7 +991,7 @@ cd kafka-core && mvn -pl schemas,events-consumer-a,events-consumer-b clean insta
 ---
 
 <a id="21-q-and-a"></a>
-## <span style="color:hsl(298,80%,58%)">21. ❓ Q&A</span>
+## <span style="color:hsl(298,80%,58%)">21. ❓ <a name="h-21-q-a"><img src="images/icons/heading/README/21-q-a.svg" height="36" align="middle" alt="Q&amp;A"></a></span>
 
 <a id="21-1-zombie-fencing-in-the-consumers"></a>
 ### <span style="color:hsl(175,80%,45%)">21.1 What is zombie fencing, and how does it protect consumer-a and consumer-b?</span>

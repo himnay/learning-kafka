@@ -10,7 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-15-library-events-retry-topic-design.md`
 
-## Global Constraints
+<a id="global-constraints"></a>
+## <a name="h-00-global-constraints"><img src="images/icons/heading/2026-10-15-library-events-retry-topic/00-global-constraints.svg" height="36" align="middle" alt="Global Constraints"></a>
 
 - Work in `kafka-core/events-consumer-a`; `events-consumer-b` gets byte-identical Java sources and tests (only `application.yml` differs between the two modules) — Task 4.
 - Topic `library-events.retry`, 3 partitions; a forwarded record keeps its partition number.
@@ -21,7 +22,8 @@
 - Build/test from `kafka-core`: `mvn -B -pl events-consumer-a -am test` (Docker must be running: Testcontainers PostgreSQL).
 - Commit messages: conventional (`feat(kafka-core): …`), ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
-## Review Focus
+<a id="review-focus"></a>
+## <a name="h-00-review-focus"><img src="images/icons/heading/2026-10-15-library-events-retry-topic/00-review-focus.svg" height="36" align="middle" alt="Review Focus"></a>
 
 - A record that fails deserialization reaches the retry topic (value `null`): the drainer dead-letters it with its original bytes instead of crashing the run — test in Task 3.
 - The forward itself fails (transaction 2: broker down, fenced producer): nothing is committed for that record and the next run sees it again — test in Task 3.

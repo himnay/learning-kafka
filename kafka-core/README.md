@@ -1,6 +1,7 @@
 # <span style="color:hsl(92,80%,58%)">kafka-core — Kafka cluster, Schema Registry & platform</span>
 
-## <span style="color:hsl(139,80%,58%)">Table of contents</span>
+<a id="table-of-contents"></a>
+## <span style="color:hsl(139,80%,58%)"><a name="h-00-table-of-contents"><img src="images/icons/heading/README/00-table-of-contents.svg" height="36" align="middle" alt="Table of contents"></a></span>
 
 1. 🧰 [Tech stack](#1-tech-stack)
 2. 🏗️ [Architecture](#2-architecture)
@@ -44,7 +45,7 @@ For the broader repo architecture and core Kafka vocabulary, see the [root READM
 ---
 
 <a id="1-tech-stack"></a>
-## <span style="color:hsl(230,80%,58%)">1. 🧰 Tech stack</span>
+## <span style="color:hsl(230,80%,58%)">1. 🧰 <a name="h-01-tech-stack"><img src="images/icons/heading/README/01-tech-stack.svg" height="36" align="middle" alt="Tech stack"></a></span>
 
 | Piece | Version (as of 2026) | Used for |
 |---|---|---|
@@ -66,7 +67,7 @@ For the broader repo architecture and core Kafka vocabulary, see the [root READM
 ---
 
 <a id="2-architecture"></a>
-## <span style="color:hsl(7,80%,58%)">2. 🏗️ Architecture</span>
+## <span style="color:hsl(7,80%,58%)">2. 🏗️ <a name="h-02-architecture"><img src="images/icons/heading/README/02-architecture.svg" height="36" align="middle" alt="Architecture"></a></span>
 
 ```
 kafka-core/
@@ -117,7 +118,7 @@ flowchart LR
 ---
 
 <a id="3-the-kafka-cluster-3-brokers-kraft"></a>
-## <span style="color:hsl(145,80%,58%)">3. 🖥️ The Kafka cluster: 3 brokers, KRaft</span>
+## <span style="color:hsl(145,80%,58%)">3. 🖥️ <a name="h-03-the-kafka-cluster-3-brokers-kraft"><img src="images/icons/heading/README/03-the-kafka-cluster-3-brokers-kraft.svg" height="36" align="middle" alt="The Kafka cluster: 3 brokers, KRaft"></a></span>
 
 Kafka has only two node roles, set by `process.roles`: ***`broker`*** and ***`controller`***. Leader and follower are ***not broker types***. They are roles a broker plays *per partition*, so one broker can lead partition 0 and follow partition 1 at the same time.
 
@@ -156,7 +157,7 @@ CurrentVoters: [1, 2, 3]
 ---
 
 <a id="4-why-avro--schema-registry-instead-of-json"></a>
-## <span style="color:hsl(60,80%,50%)">4. 🧬 Why Avro + Schema Registry instead of JSON</span>
+## <span style="color:hsl(60,80%,50%)">4. 🧬 <a name="h-04-why-avro-schema-registry-instead-of-json"><img src="images/icons/heading/README/04-why-avro-schema-registry-instead-of-json.svg" height="36" align="middle" alt="Why Avro + Schema Registry instead of JSON"></a></span>
 
 With plain JSON, the "schema" is only ever the Java class the producer happened to serialize with [`ObjectMapper`][ObjectMapper], and consumers just hope their own copy of that shape still matches. Nothing prevents a producer from renaming a field and shipping — the failure shows up as a deserialization exception (or worse, silently-wrong data) on the consumer side, in production. kafka-core used to work that way for library events; it now uses Avro end to end.
 
@@ -172,7 +173,7 @@ The schemas themselves (`LibraryEvent.avsc`, `EventMetadata.avsc`, the coffee re
 ---
 
 <a id="5-schema-evolution-and-compatibility-modes"></a>
-## <span style="color:hsl(335,80%,58%)">5. 🔄 Schema evolution and compatibility modes</span>
+## <span style="color:hsl(335,80%,58%)">5. 🔄 <a name="h-05-schema-evolution-and-compatibility-modes"><img src="images/icons/heading/README/05-schema-evolution-and-compatibility-modes.svg" height="36" align="middle" alt="Schema evolution and compatibility modes"></a></span>
 
 Confluent Schema Registry's default compatibility mode for a new subject is **`BACKWARD`**: a new schema version is accepted only if consumers using the *new* schema can still read data written with the *previous* one. Concretely, new fields must have a `default`, and only fields with defaults may be dropped.
 
@@ -200,7 +201,7 @@ The other modes, for contrast. None is configured here; `BACKWARD` applies becau
 ---
 
 <a id="6-compacted-topics-log-compaction"></a>
-## <span style="color:hsl(72,80%,58%)">6. 🗜️ Compacted topics (log compaction)</span>
+## <span style="color:hsl(72,80%,58%)">6. 🗜️ <a name="h-06-compacted-topics-log-compaction"><img src="images/icons/heading/README/06-compacted-topics-log-compaction.svg" height="36" align="middle" alt="Compacted topics (log compaction)"></a></span>
 
 The consumers publish the ***current state*** of each book to `library-book-state`, keyed by the database id, inside their Kafka transaction ([events-consumer §14](events-consumer-a/README.md#14-compacted-latest-state-topic)). The broker keeps that topic compacted:
 
@@ -218,7 +219,7 @@ Offset:4  17  {"libraryEventType":"UPDATE", "book":{"bookId":5001,"bookName":"St
 ---
 
 <a id="7-ports-and-docker-compose"></a>
-## <span style="color:hsl(250,80%,58%)">7. ⚙️ Ports and docker compose</span>
+## <span style="color:hsl(250,80%,58%)">7. ⚙️ <a name="h-07-ports-and-docker-compose"><img src="images/icons/heading/README/07-ports-and-docker-compose.svg" height="36" align="middle" alt="Ports and docker compose"></a></span>
 
 ***Ports***
 
@@ -255,7 +256,7 @@ Offset:4  17  {"libraryEventType":"UPDATE", "book":{"bookId":5001,"bookName":"St
 ---
 
 <a id="8-running"></a>
-## <span style="color:hsl(116,80%,58%)">8. 🚀 Running</span>
+## <span style="color:hsl(116,80%,58%)">8. 🚀 <a name="h-08-running"><img src="images/icons/heading/README/08-running.svg" height="36" align="middle" alt="Running"></a></span>
 
 ```bash
 # 1. From kafka-core/ (or from the repo root to add Prometheus + Grafana — same containers):
@@ -283,7 +284,7 @@ cd kafka-core && mvn -T 4 clean install         # all four modules (162 tests)
 ---
 
 <a id="9-inspecting-the-cluster-and-the-registry"></a>
-## <span style="color:hsl(347,80%,58%)">9. 🔍 Inspecting the cluster and the registry</span>
+## <span style="color:hsl(347,80%,58%)">9. 🔍 <a name="h-09-inspecting-the-cluster-and-the-registry"><img src="images/icons/heading/README/09-inspecting-the-cluster-and-the-registry.svg" height="36" align="middle" alt="Inspecting the cluster and the registry"></a></span>
 
 Kafdrop: http://localhost:9001 (pick the Avro message format to decode values via Schema Registry).
 
@@ -323,7 +324,7 @@ The *Schema Registry* folder of [`insomnia-collection.json`](insomnia-collection
 ---
 
 <a id="10-kafka-cli-cheat-sheet"></a>
-## <span style="color:hsl(40,80%,58%)">10. 🛠️ Kafka CLI cheat sheet</span>
+## <span style="color:hsl(40,80%,58%)">10. 🛠️ <a name="h-10-kafka-cli-cheat-sheet"><img src="images/icons/heading/README/10-kafka-cli-cheat-sheet.svg" height="36" align="middle" alt="Kafka CLI cheat sheet"></a></span>
 
 Every command runs inside a broker container, so nothing needs installing and it works the same on Linux, macOS and Windows. Commands are for Kafka 4.x / KRaft (as of 2026): ***`--bootstrap-server` everywhere***. The old `--zookeeper` flag and the producer's `--broker-list` were removed along with ZooKeeper.
 
@@ -360,7 +361,7 @@ B="--bootstrap-server kafka-1:29092"
 ---
 
 <a id="11-security-sasl-scram-over-tls"></a>
-## <span style="color:hsl(0,80%,58%)">11. 🔐 Security: SASL/SCRAM over TLS on the host listener</span>
+## <span style="color:hsl(0,80%,58%)">11. 🔐 <a name="h-11-security-sasl-scram-over-tls-on-the-host-listener"><img src="images/icons/heading/README/11-security-sasl-scram-over-tls-on-the-host-listener.svg" height="36" align="middle" alt="Security: SASL/SCRAM over TLS on the host listener"></a></span>
 
 Apps on your machine connect with ***`SASL_SSL`***: the connection is encrypted with ***TLS*** (the client checks the broker's certificate against a dev CA), then the client proves who it is with a ***SCRAM-SHA-512*** user name and password. Inside docker nothing changes: brokers, Schema Registry, Kafka Connect (with Debezium), Kafdrop and `kafka-init` keep talking plaintext on the private network (as of 2026, cp 8.3.2).
 
@@ -455,7 +456,7 @@ The CLI ran in a throwaway `confluentinc/cp-kafka:8.3.2` container with `--netwo
 ---
 
 <a id="12-q-and-a"></a>
-## <span style="color:hsl(298,80%,58%)">12. ❓ Q&A</span>
+## <span style="color:hsl(298,80%,58%)">12. ❓ <a name="h-12-q-a"><img src="images/icons/heading/README/12-q-a.svg" height="36" align="middle" alt="Q&amp;A"></a></span>
 
 <a id="12-1-zombie-fencing-broker-side"></a>
 ### <span style="color:hsl(175,80%,45%)">12.1 Zombie fencing: which brokers do the fencing, and what must the cluster provide?</span>

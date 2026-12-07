@@ -10,7 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-15-sasl-scram-tls-design.md`
 
-## Global Constraints
+<a id="global-constraints"></a>
+## <a name="h-00-global-constraints"><img src="images/icons/heading/2026-10-16-sasl-scram-tls/00-global-constraints.svg" height="36" align="middle" alt="Global Constraints"></a>
 
 - Only the host listener changes: name `EXTERNAL`, protocol `SASL_SSL`, mechanism `SCRAM-SHA-512`, host ports 9092 / 9093 / 9094 unchanged. `CONTROLLER` and `PLAINTEXT` (`kafka-N:29092`) stay `PLAINTEXT`.
 - The listener name must not contain `SSL` or `SASL_`: the cp image's configure script then applies its own file-based secrets checks (`KAFKA_SSL_KEYSTORE_FILENAME`, `KAFKA_OPTS` with a JAAS file). `EXTERNAL` avoids both; everything is set through `KAFKA_LISTENER_NAME_EXTERNAL_*` (cp env mapping: `_` → `.`, `__` → `_`, `___` → `-`).
@@ -23,7 +24,8 @@
 - Do not recreate the user's running compose stack: end-to-end checks run on a throwaway single-node broker; the user applies the change with `docker compose up -d`.
 - Commit messages conventional, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; push to `main` after each task.
 
-## Review Focus
+<a id="review-focus"></a>
+## <a name="h-00-review-focus"><img src="images/icons/heading/2026-10-16-sasl-scram-tls/00-review-focus.svg" height="36" align="middle" alt="Review Focus"></a>
 
 - A client with the wrong password: `SaslAuthenticationException` (… invalid credentials with SASL mechanism SCRAM-SHA-512), not a hang — e2e step in Task 3.
 - A plaintext client on `localhost:9092`: the connection fails instead of silently working — e2e step in Task 3.

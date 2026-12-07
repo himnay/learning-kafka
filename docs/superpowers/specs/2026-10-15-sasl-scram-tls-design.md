@@ -3,11 +3,13 @@
 Status: design approved 2026-10-15 — spec for review.
 Scope: `kafka-core/docker-compose.yml`, the four client apps (`events-producer`, `events-consumer-a`, `events-consumer-b`, `kafka-stream/orders-streams-app`), their test resources, READMEs.
 
-## 1. What the user asked for
+<a id="1-what-the-user-asked-for"></a>
+## 1. <a name="h-01-what-the-user-asked-for"><img src="images/icons/heading/2026-10-15-sasl-scram-tls-design/01-what-the-user-asked-for.svg" height="36" align="middle" alt="What the user asked for"></a>
 
 "`sasl.mechanism` and `security.protocol` is not implemented. Can you have a simple username password auth implemented and TLS." Chosen scope: ***SCRAM-SHA-512 + TLS on the host listener***; docker-internal traffic stays plaintext.
 
-## 2. Today
+<a id="2-today"></a>
+## 2. <a name="h-02-today"><img src="images/icons/heading/2026-10-15-sasl-scram-tls-design/02-today.svg" height="36" align="middle" alt="Today"></a>
 
 Every listener is `PLAINTEXT`. README §30 only describes how TLS could be enabled.
 
@@ -17,7 +19,8 @@ Every listener is `PLAINTEXT`. README §30 only describes how TLS could be enabl
 | `PLAINTEXT` | `kafka-N:29092` | inter-broker, Schema Registry, Kafka Connect (+ Debezium), Kafdrop, `kafka-init` |
 | `PLAINTEXT_HOST` | `localhost:9092/9093/9094` | the four apps started from the IDE / Maven |
 
-## 3. Design
+<a id="3-design"></a>
+## 3. <a name="h-03-design"><img src="images/icons/heading/2026-10-15-sasl-scram-tls-design/03-design.svg" height="36" align="middle" alt="Design"></a>
 
 ### 3.1 Listeners
 
@@ -88,12 +91,14 @@ Unit and integration tests keep running against plaintext embedded Kafka / Testc
 4. A plaintext client on `localhost:9092` cannot connect.
 5. The internal listener keeps working: Schema Registry, Connect (JDBC sink + Debezium), Kafdrop.
 
-## 4. Documentation
+<a id="4-documentation"></a>
+## 4. <a name="h-04-documentation"><img src="images/icons/heading/2026-10-15-sasl-scram-tls-design/04-documentation.svg" height="36" align="middle" alt="Documentation"></a>
 
 - `kafka-core/README.md`: §30 rewritten from "how to enable TLS" to the implemented set-up (listeners, CA, users, client config, verification, how mutual TLS and ACLs would differ); §3 listener table; §18 configuration; §19 running (`kafka-certs`, regenerating certificates).
 - Root `README.md` and `kafka-stream/README.md`: client configuration and environment variables.
 
-## 5. Out of scope
+<a id="5-out-of-scope"></a>
+## 5. <a name="h-05-out-of-scope"><img src="images/icons/heading/2026-10-15-sasl-scram-tls-design/05-out-of-scope.svg" height="36" align="middle" alt="Out of scope"></a>
 
 - Securing the internal and controller listeners, Schema Registry, Kafka Connect's REST API.
 - ACLs / authorization, mutual TLS, OAuth.

@@ -1,6 +1,7 @@
 # <span style="color:hsl(112,80%,58%)">events-producer — REST → Kafka (Avro), key routing and the coffee outbox</span>
 
-## <span style="color:hsl(139,80%,58%)">Table of contents</span>
+<a id="table-of-contents"></a>
+## <span style="color:hsl(139,80%,58%)"><a name="h-00-table-of-contents"><img src="images/icons/heading/README/00-table-of-contents.svg" height="36" align="middle" alt="Table of contents"></a></span>
 
 1. 🧭 [Overview](#1-overview)
 2. 📨 [The library event: `LibraryEvent.avsc`](#2-the-library-event-libraryeventavsc)
@@ -34,7 +35,7 @@ The cluster, Schema Registry and security live in the [kafka-core README](../REA
 ---
 
 <a id="1-overview"></a>
-## <span style="color:hsl(230,80%,58%)">1. 🧭 Overview</span>
+## <span style="color:hsl(230,80%,58%)">1. 🧭 <a name="h-01-overview"><img src="images/icons/heading/README/01-overview.svg" height="36" align="middle" alt="Overview"></a></span>
 
 | Endpoint | Writes to | How |
 |---|---|---|
@@ -67,7 +68,7 @@ curl -X POST localhost:8080/v1/coffee-orders -H 'Content-Type: application/json'
 ---
 
 <a id="2-the-library-event-libraryeventavsc"></a>
-## <span style="color:hsl(282,80%,58%)">2. 📨 The library event: `LibraryEvent.avsc`</span>
+## <span style="color:hsl(282,80%,58%)">2. 📨 <a name="h-02-the-library-event-libraryevent-avsc"><img src="images/icons/heading/README/02-the-library-event-libraryevent-avsc.svg" height="36" align="middle" alt="The library event: LibraryEvent.avsc"></a></span>
 
 `schemas/src/main/avro/LibraryEvent.avsc` → generated `LibraryEventAvro`, `BookAvro`, `LibraryEventTypeAvro` (package `com.learnkafka.avro`):
 
@@ -104,7 +105,7 @@ curl -X POST localhost:8080/v1/coffee-orders -H 'Content-Type: application/json'
 ---
 
 <a id="3-base-event-common-metadata-for-every-event"></a>
-## <span style="color:hsl(26,80%,58%)">3. 🧱 Base event: common metadata for every event</span>
+## <span style="color:hsl(26,80%,58%)">3. 🧱 <a name="h-03-base-event-common-metadata-for-every-event"><img src="images/icons/heading/README/03-base-event-common-metadata-for-every-event.svg" height="36" align="middle" alt="Base event: common metadata for every event"></a></span>
 
 Every event — library events and coffee orders, on the producer and on the consumer side — carries the same ***base-event metadata***:
 
@@ -168,7 +169,7 @@ How the consumers use the metadata (logging MDC, dedupe by `eventId`, the Kafka 
 ---
 
 <a id="4-the-coffee-orders-domain"></a>
-## <span style="color:hsl(197,80%,58%)">4. ☕ The coffee orders domain</span>
+## <span style="color:hsl(197,80%,58%)">4. ☕ <a name="h-04-the-coffee-orders-domain"><img src="images/icons/heading/README/04-the-coffee-orders-domain.svg" height="36" align="middle" alt="The coffee orders domain"></a></span>
 
 All coffee schemas live in `schemas/src/main/avro/` next to `LibraryEvent.avsc`. `avro-maven-plugin` (configured in `schemas/pom.xml`) compiles them to `target/generated-sources/avro` at build time — nothing generated is checked in under `src/main/java`, so `mvn clean` truly cleans them.
 
@@ -211,7 +212,7 @@ erDiagram
 ---
 
 <a id="5-producers"></a>
-## <span style="color:hsl(112,80%,58%)">5. 📤 Producers</span>
+## <span style="color:hsl(112,80%,58%)">5. 📤 <a name="h-05-producers"><img src="images/icons/heading/README/05-producers.svg" height="36" align="middle" alt="Producers"></a></span>
 
 ### <span style="color:hsl(27,80%,58%)">`LibraryEventProducer` (events-producer)</span>
 
@@ -278,7 +279,7 @@ public CoffeeOrderResponse place(CoffeeOrderRequest request, String correlationI
 ---
 
 <a id="6-idempotent-producer"></a>
-## <span style="color:hsl(229,80%,58%)">6. 🪪 Idempotent producer and transactions</span>
+## <span style="color:hsl(229,80%,58%)">6. 🪪 <a name="h-06-idempotent-producer-and-transactions"><img src="images/icons/heading/README/06-idempotent-producer-and-transactions.svg" height="36" align="middle" alt="Idempotent producer and transactions"></a></span>
 
 - Each producer gets a ***PID***, and each record gets a ***sequence number per partition***. If a retry re-sends a batch the broker already wrote, the broker sees the repeated sequence and drops it.
 - It is ***on by default*** in Kafka clients 3.0+, but only if `acks=all`, `retries > 0` and `max.in.flight.requests.per.connection ≤ 5`. This project sets it explicitly so a config change can't quietly turn it off.
@@ -304,7 +305,7 @@ The consumer half (the `processed_event` table) and the side-by-side comparison:
 ---
 
 <a id="7-custom-partitioner-and-compression"></a>
-## <span style="color:hsl(54,80%,58%)">7. 🎯 Custom partitioners and compression</span>
+## <span style="color:hsl(54,80%,58%)">7. 🎯 <a name="h-07-custom-partitioners-and-compression"><img src="images/icons/heading/README/07-custom-partitioners-and-compression.svg" height="36" align="middle" alt="Custom partitioners and compression"></a></span>
 
 The producer app has one custom Kafka partitioner and one partition rule. `KeySubstringPartitioner` is plugged into ***one template only*** (`partitioner.class` is a config override when that template is built). `VipPartitionRule` is not a Kafka partitioner at all: Debezium, not the app, sends coffee orders, so the rule's result is stored in the outbox row ([§8](#8-transactional-outbox-for-coffee-orders-debezium)). Library events keep Kafka's built-in partitioner, including ***sticky partitioning*** for their null keys, which any custom partitioner would turn off.
 
@@ -422,7 +423,7 @@ flowchart LR
 ---
 
 <a id="8-transactional-outbox-for-coffee-orders-debezium"></a>
-## <span style="color:hsl(300,80%,58%)">8. 📮 Transactional outbox for coffee orders (Debezium)</span>
+## <span style="color:hsl(300,80%,58%)">8. 📮 <a name="h-08-transactional-outbox-for-coffee-orders-debezium"><img src="images/icons/heading/README/08-transactional-outbox-for-coffee-orders-debezium.svg" height="36" align="middle" alt="Transactional outbox for coffee orders (Debezium)"></a></span>
 
 Writing to a database ***and*** to Kafka in one request is a ***dual write***: the app can commit one and crash before the other, and no transaction spans both (Kafka has no XA). The ***transactional outbox*** removes the second write. The app stores the event in an ***outbox table, in the same database transaction*** as the business row, and something else turns committed outbox rows into Kafka records. Here that is ***Debezium*** reading the PostgreSQL write-ahead log (change data capture): no polling, and the app never talks to Kafka for coffee orders.
 
@@ -509,7 +510,7 @@ Partition:0  id:99ecf677-…,event-type:CoffeeOrder.PLACED,correlation-id:e2e-ou
 ---
 
 <a id="9-delivery-semantics"></a>
-## <span style="color:hsl(158,80%,58%)">9. 🎯 Delivery semantics</span>
+## <span style="color:hsl(158,80%,58%)">9. 🎯 <a name="h-09-delivery-semantics"><img src="images/icons/heading/README/09-delivery-semantics.svg" height="36" align="middle" alt="Delivery semantics"></a></span>
 
 - ***Producer → broker: no duplicates from retries.*** `acks=all` + idempotence means a producer retry cannot create a second broker-side write.
 - ***Library events, HTTP → Kafka: at-most-once from the caller's view.*** The `201` is sent before the send completes; a send that fails after its retries is only logged ([§14.2](#14-2-201-but-no-event)).
@@ -520,7 +521,7 @@ Partition:0  id:99ecf677-…,event-type:CoffeeOrder.PLACED,correlation-id:e2e-ou
 ---
 
 <a id="10-producer-concepts"></a>
-## <span style="color:hsl(40,80%,58%)">10. 📚 Producer concepts, and where this app uses them</span>
+## <span style="color:hsl(40,80%,58%)">10. 📚 <a name="h-10-producer-concepts-and-where-this-app-uses-them"><img src="images/icons/heading/README/10-producer-concepts-and-where-this-app-uses-them.svg" height="36" align="middle" alt="Producer concepts, and where this app uses them"></a></span>
 
 The producer-side topics of the learning notes (`learning-messaging-kafka*.md`), each tied to this app. Versions: Kafka clients 4.2.2, Spring Kafka 4.1.2, Spring Boot 4.1.2 (as of 2026).
 
@@ -671,7 +672,7 @@ sequenceDiagram
 ---
 
 <a id="11-configuration"></a>
-## <span style="color:hsl(250,80%,58%)">11. ⚙️ Configuration</span>
+## <span style="color:hsl(250,80%,58%)">11. ⚙️ <a name="h-11-configuration"><img src="images/icons/heading/README/11-configuration.svg" height="36" align="middle" alt="Configuration"></a></span>
 
 ***One default configuration, no profiles*** — a single `application.yml`; environment variables with local defaults: `SCHEMA_REGISTRY_URL` (`http://localhost:8085`), `POSTGRES_HOST/PORT/DB/USER/PASSWORD` (the compose PostgreSQL), `KAFKA_USERNAME`, `KAFKA_PASSWORD`, `KAFKA_TRUSTSTORE`.
 
@@ -720,7 +721,7 @@ spring:
 ---
 
 <a id="12-gotchas"></a>
-## <span style="color:hsl(201,80%,58%)">12. 🪤 Gotchas (Avro 1.12 / Spring Boot 4)</span>
+## <span style="color:hsl(201,80%,58%)">12. 🪤 <a name="h-12-gotchas-avro-1-12-spring-boot-4"><img src="images/icons/heading/README/12-gotchas-avro-1-12-spring-boot-4.svg" height="36" align="middle" alt="Gotchas (Avro 1.12 / Spring Boot 4)"></a></span>
 
 - ***Trusted packages:*** Avro ≥ 1.12.1 ([`ClassSecurityValidator`][ClassSecurityValidator], the fix for the 2025 Avro deserialization CVE) only instantiates [`SpecificRecord`][SpecificRecord] classes from trusted packages. Every app sets `org.apache.avro.SERIALIZABLE_PACKAGES=com.learnkafka.avro,com.learnavro.domain.generated` in `main()`; tests get the same value from Surefire's `systemPropertyVariables` in `kafka-core/pom.xml`. Without it every send fails with `SecurityException: Forbidden com.learnkafka.avro.LibraryEventAvro`.
 - ***Renaming an Avro record*** needs `aliases` in the new schema (or Schema Registry rejects it as incompatible), ***and*** consumers need `specific.avro.value.type`, because the specific reader looks up the Java class by the writer's name ([§2](#2-the-library-event-libraryeventavsc), [events-consumer §2](../events-consumer-a/README.md#2-consumers)).
@@ -732,7 +733,7 @@ spring:
 ---
 
 <a id="13-tests"></a>
-## <span style="color:hsl(120,80%,58%)">13. 🧪 Tests</span>
+## <span style="color:hsl(120,80%,58%)">13. 🧪 <a name="h-13-tests"><img src="images/icons/heading/README/13-tests.svg" height="36" align="middle" alt="Tests"></a></span>
 
 No Schema Registry container is needed: tests point `schema.registry.url` at ***`mock://...`***, Confluent's in-memory registry shared by every serializer/deserializer in the JVM with the same scope. The library consumers and the producer (coffee outbox) also use a real ***PostgreSQL Testcontainer*** (`TestcontainersConfiguration`, [`@ServiceConnection`][ServiceConnection]), so Flyway runs the production migrations in every test run.
 
@@ -748,7 +749,7 @@ cd kafka-core && mvn -pl schemas,events-producer clean install
 ---
 
 <a id="14-q-and-a"></a>
-## <span style="color:hsl(298,80%,58%)">14. ❓ Q&A</span>
+## <span style="color:hsl(298,80%,58%)">14. ❓ <a name="h-14-q-a"><img src="images/icons/heading/README/14-q-a.svg" height="36" align="middle" alt="Q&amp;A"></a></span>
 
 <a id="14-1-zombie-fencing"></a>
 ### <span style="color:hsl(175,80%,45%)">14.1 What is zombie fencing, and why doesn't events-producer need it?</span>

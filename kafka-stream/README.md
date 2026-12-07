@@ -1,6 +1,7 @@
 # <span style="color:hsl(69,80%,50%)">kafka-stream — Orders Count & Revenue Topology</span>
 
-## <span style="color:hsl(139,80%,58%)">Table of contents</span>
+<a id="table-of-contents"></a>
+## <span style="color:hsl(139,80%,58%)"><a name="h-00-table-of-contents"><img src="images/icons/heading/README/00-table-of-contents.svg" height="36" align="middle" alt="Table of contents"></a></span>
 
 1. 🧰 [Tech stack](#1-tech-stack)
 2. 🏗️ [Modules](#2-modules)
@@ -22,7 +23,7 @@ For the broader repo architecture, see the [root README](../README.md).
 ---
 
 <a id="1-tech-stack"></a>
-## <span style="color:hsl(230,80%,58%)">1. 🧰 Tech stack</span>
+## <span style="color:hsl(230,80%,58%)">1. 🧰 <a name="h-01-tech-stack"><img src="images/icons/heading/README/01-tech-stack.svg" height="36" align="middle" alt="Tech stack"></a></span>
 
 | Piece | Version (as of 2026) | Used for |
 |---|---|---|
@@ -36,7 +37,7 @@ For the broader repo architecture, see the [root README](../README.md).
 ---
 
 <a id="2-modules"></a>
-## <span style="color:hsl(207,80%,58%)">2. 🏗️ Modules</span>
+## <span style="color:hsl(207,80%,58%)">2. 🏗️ <a name="h-02-modules"><img src="images/icons/heading/README/02-modules.svg" height="36" align="middle" alt="Modules"></a></span>
 
 ```
 kafka-stream/
@@ -49,7 +50,7 @@ kafka-stream/
 ---
 
 <a id="3-why-kafka-streams--stream-processing-vs-requestreply"></a>
-## <span style="color:hsl(344,80%,58%)">3. 💡 Why Kafka Streams — stream processing vs. request/reply</span>
+## <span style="color:hsl(344,80%,58%)">3. 💡 <a name="h-03-why-kafka-streams-stream-processing-vs-request-reply"><img src="images/icons/heading/README/03-why-kafka-streams-stream-processing-vs-request-reply.svg" height="36" align="middle" alt="Why Kafka Streams — stream processing vs. request/reply"></a></span>
 
 `kafka-core`'s consumers react to one record at a time and write to a database on the side. Kafka Streams instead treats the topic itself as the source of truth and continuously folds it into ***state*** — a [`KTable`][KTable] or an aggregation result — that lives inside the application (backed by RocksDB by default, changelog-replicated to Kafka for fault tolerance) and can be queried directly, with no separate database. The core abstractions this topology uses:
 
@@ -62,7 +63,7 @@ kafka-stream/
 ---
 
 <a id="4-the-topology-end-to-end"></a>
-## <span style="color:hsl(122,80%,58%)">4. 🔀 The topology, end to end</span>
+## <span style="color:hsl(122,80%,58%)">4. 🔀 <a name="h-04-the-topology-end-to-end"><img src="images/icons/heading/README/04-the-topology-end-to-end.svg" height="36" align="middle" alt="The topology, end to end"></a></span>
 
 <p align="center">
   <img src="image/kafka-streams-topology.jpg" alt="Kafka Streams processor topology: source processors read input topics, stream processors transform, sink processors write output topics" width="360"/>
@@ -110,7 +111,7 @@ Step by step, matching `orderTopology()` / `aggregateOrdersCountAndRevenue()`:
 ---
 
 <a id="5-the-materialized-state-stores"></a>
-## <span style="color:hsl(259,80%,58%)">5. 🗃️ The materialized state stores</span>
+## <span style="color:hsl(259,80%,58%)">5. 🗃️ <a name="h-05-the-materialized-state-stores"><img src="images/icons/heading/README/05-the-materialized-state-stores.svg" height="36" align="middle" alt="The materialized state stores"></a></span>
 
 Ten stores — five per order type:
 
@@ -127,7 +128,7 @@ Every store is backed by RocksDB on local disk (`state.dir`) and by a ***changel
 ---
 
 <a id="6-windowed-aggregations"></a>
-## <span style="color:hsl(37,80%,58%)">6. 🪟 Windowed aggregations</span>
+## <span style="color:hsl(37,80%,58%)">6. 🪟 <a name="h-06-windowed-aggregations"><img src="images/icons/heading/README/06-windowed-aggregations.svg" height="36" align="middle" alt="Windowed aggregations"></a></span>
 
 ```java
 var windowed = grouped.windowedBy(TimeWindows.ofSizeAndGrace(WINDOW_SIZE, WINDOW_GRACE));   // 30 s, 10 s
@@ -157,7 +158,7 @@ GET /v1/orders/windows/revenue/general
 ---
 
 <a id="7-joining-revenue-with-the-stores-table"></a>
-## <span style="color:hsl(18,80%,58%)">7. 🔗 Joining revenue with the stores table</span>
+## <span style="color:hsl(18,80%,58%)">7. 🔗 <a name="h-07-joining-revenue-with-the-stores-table"><img src="images/icons/heading/README/07-joining-revenue-with-the-stores-table.svg" height="36" align="middle" alt="Joining revenue with the stores table"></a></span>
 
 ```java
 revenueTable.join(storesTable, TotalRevenueWithAddress::new,
@@ -172,7 +173,7 @@ revenueTable.join(storesTable, TotalRevenueWithAddress::new,
 ---
 
 <a id="8-error-handling-three-handlers-for-three-failure-modes"></a>
-## <span style="color:hsl(174,80%,58%)">8. ⚠️ Error handling: three handlers for three failure modes</span>
+## <span style="color:hsl(174,80%,58%)">8. ⚠️ <a name="h-08-error-handling-three-handlers-for-three-failure-modes"><img src="images/icons/heading/README/08-error-handling-three-handlers-for-three-failure-modes.svg" height="36" align="middle" alt="Error handling: three handlers for three failure modes"></a></span>
 
 Kafka Streams distinguishes deserialization errors, in-topology processing errors, and serialization errors — each has its own pluggable handler, configured in `OrdersStreamsConfiguration`:
 
@@ -188,7 +189,7 @@ Note what this module does ***not*** do: unlike `events-consumer-a` / `-b` in `k
 ---
 
 <a id="9-interactive-queries-orderstoreservice--orderscontroller"></a>
-## <span style="color:hsl(312,80%,58%)">9. 🔍 Interactive queries: `OrderStoreService` + `OrdersController`</span>
+## <span style="color:hsl(312,80%,58%)">9. 🔍 <a name="h-09-interactive-queries-orderstoreservice-orderscontroller"><img src="images/icons/heading/README/09-interactive-queries-orderstoreservice-orderscontroller.svg" height="36" align="middle" alt="Interactive queries: OrderStoreService + OrdersController"></a></span>
 
 Spring's [`StreamsBuilderFactoryBean`][StreamsBuilderFactoryBean] exposes the running [`KafkaStreams`][KafkaStreams] instance, and `OrderStoreService` uses `KafkaStreams.store(StoreQueryParameters...)` to read a named store ***directly*** from the local RocksDB — no round-trip through Kafka, no separate database.
 
@@ -222,7 +223,7 @@ Spring's [`StreamsBuilderFactoryBean`][StreamsBuilderFactoryBean] exposes the ru
 ---
 
 <a id="10-configuration"></a>
-## <span style="color:hsl(89,80%,58%)">10. ⚙️ Configuration</span>
+## <span style="color:hsl(89,80%,58%)">10. ⚙️ <a name="h-10-configuration"><img src="images/icons/heading/README/10-configuration.svg" height="36" align="middle" alt="Configuration"></a></span>
 
 One default `application.yml`, no profiles:
 
@@ -242,7 +243,7 @@ One default `application.yml`, no profiles:
 ---
 
 <a id="11-running"></a>
-## <span style="color:hsl(227,80%,58%)">11. 🚀 Running</span>
+## <span style="color:hsl(227,80%,58%)">11. 🚀 <a name="h-11-running"><img src="images/icons/heading/README/11-running.svg" height="36" align="middle" alt="Running"></a></span>
 
 ```bash
 docker compose up -d                                              # from repo root: the kafka-core cluster (+ Prometheus, Grafana)
@@ -277,7 +278,7 @@ This module's [`insomnia-collection.json`](insomnia-collection.json) has all of 
 ---
 
 <a id="12-tests"></a>
-## <span style="color:hsl(165,80%,58%)">12. 🧪 Tests</span>
+## <span style="color:hsl(165,80%,58%)">12. 🧪 <a name="h-12-tests"><img src="images/icons/heading/README/12-tests.svg" height="36" align="middle" alt="Tests"></a></span>
 
 ```bash
 mvn test -pl kafka-stream/orders-streams-app        # 21 tests, no Docker

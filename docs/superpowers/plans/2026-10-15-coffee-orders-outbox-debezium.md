@@ -10,7 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-15-coffee-orders-outbox-debezium-design.md`
 
-## Global Constraints
+<a id="global-constraints"></a>
+## <a name="h-00-global-constraints"><img src="images/icons/heading/2026-10-15-coffee-orders-outbox-debezium/00-global-constraints.svg" height="36" align="middle" alt="Global Constraints"></a>
 
 - Producer-owned schema `coffee` in database `library`; Flyway history inside that schema (`spring.flyway.schemas: coffee`, `default-schema: coffee`).
 - Table and column names exactly as in spec §3.2 (`id`, `aggregatetype`, `aggregateid`, `type`, `payload`, `partition_no`, `correlation_id`, `created_at`).
@@ -23,7 +24,8 @@
 - Build/test from `kafka-core`: `mvn -B -pl events-producer -am test` (Docker must be running).
 - Commit messages: conventional, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
-## Review Focus
+<a id="review-focus"></a>
+## <a name="h-00-review-focus"><img src="images/icons/heading/2026-10-15-coffee-orders-outbox-debezium/00-review-focus.svg" height="36" align="middle" alt="Review Focus"></a>
 
 - The outbox write fails after the order insert: no `coffee_order` row may survive, and the client gets a 5xx — test in Task 3.
 - `app.coffee.partitions` larger than the real topic: the app must refuse to start (Debezium would be told to write to a missing partition) — unit test of the check in Task 3.

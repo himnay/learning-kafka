@@ -2,7 +2,8 @@
 
 <img src="image/apache-kafka-logo.png" alt="Apache Kafka" width="90"/>
 
-## <span style="color:hsl(117,80%,58%)">Table of contents</span>
+<a id="table-of-contents"></a>
+## <span style="color:hsl(117,80%,58%)"><a name="h-00-table-of-contents"><img src="images/icons/heading/README/00-table-of-contents.svg" height="36" align="middle" alt="Table of contents"></a></span>
 
 1. 🏗️ [Project Structure](#project-structure)
 2. 📨 [Part 1 — Core Kafka Concepts](#part-1--core-kafka-concepts-grounded-in-this-codebase)
@@ -22,7 +23,7 @@ This document is a **conceptual deep-dive** — it explains *why* Kafka is shape
 ---
 
 <a id="project-structure"></a>
-## <span style="color:hsl(254,80%,58%)">1. 🏗️ Project Structure</span>
+## <span style="color:hsl(254,80%,58%)">1. 🏗️ <a name="h-01-project-structure"><img src="images/icons/heading/README/01-project-structure.svg" height="36" align="middle" alt="Project Structure"></a></span>
 
 ```
 learning-kafka/                       ← root POM (spring-boot-starter-parent)
@@ -40,7 +41,7 @@ learning-kafka/                       ← root POM (spring-boot-starter-parent)
 ---
 
 <a id="part-1--core-kafka-concepts-grounded-in-this-codebase"></a>
-## <span style="color:hsl(32,80%,58%)">2. 📨 Part 1 — Core Kafka Concepts, Grounded in This Codebase</span>
+## <span style="color:hsl(32,80%,58%)">2. 📨 <a name="h-02-part-1-core-kafka-concepts-grounded-in-this-codebase"><img src="images/icons/heading/README/02-part-1-core-kafka-concepts-grounded-in-this-codebase.svg" height="36" align="middle" alt="Part 1 — Core Kafka Concepts, Grounded in This Codebase"></a></span>
 
 Kafka is a distributed, append-only, partitioned commit log. Everything else — topics, consumer groups, delivery guarantees, Streams, Schema Registry — is built on top of that one idea. The sections below explain the core vocabulary and immediately point at the line of code in this repository that exercises it.
 
@@ -118,7 +119,7 @@ Kafka retains records for a configured time/size window (topic retention), indep
 ---
 
 <a id="part-2--component--message-flow-diagrams"></a>
-## <span style="color:hsl(137,80%,58%)">3. 📨 Part 2 — Component & Message-Flow Diagrams</span>
+## <span style="color:hsl(137,80%,58%)">3. 📨 <a name="h-03-part-2-component-message-flow-diagrams"><img src="images/icons/heading/README/03-part-2-component-message-flow-diagrams.svg" height="36" align="middle" alt="Part 2 — Component &amp; Message-Flow Diagrams"></a></span>
 
 ### <span style="color:hsl(274,80%,58%)">2.1 System component diagram</span>
 
@@ -198,7 +199,7 @@ A second path exists for **recoverable** failures ([`RecoverableDataAccessExcept
 ---
 
 <a id="tech-stack"></a>
-## <span style="color:hsl(189,80%,58%)">4. 🧰 Tech Stack</span>
+## <span style="color:hsl(189,80%,58%)">4. 🧰 <a name="h-04-tech-stack"><img src="images/icons/heading/README/04-tech-stack.svg" height="36" align="middle" alt="Tech Stack"></a></span>
 
 | Concern       | Technology                                                                      |
 |---------------|---------------------------------------------------------------------------------|
@@ -218,7 +219,7 @@ A second path exists for **recoverable** failures ([`RecoverableDataAccessExcept
 ---
 
 <a id="gang-of-four-design-patterns-applied"></a>
-## <span style="color:hsl(327,80%,58%)">5. 🏗️ Gang of Four Design Patterns Applied</span>
+## <span style="color:hsl(327,80%,58%)">5. 🏗️ <a name="h-05-gang-of-four-design-patterns-applied"><img src="images/icons/heading/README/05-gang-of-four-design-patterns-applied.svg" height="36" align="middle" alt="Gang of Four Design Patterns Applied"></a></span>
 
 ### <span style="color:hsl(104,80%,58%)">Creational</span>
 | Pattern            | Where                                                                                                                                                            |
@@ -241,7 +242,7 @@ A second path exists for **recoverable** failures ([`RecoverableDataAccessExcept
 ---
 
 <a id="quick-start"></a>
-## <span style="color:hsl(157,80%,58%)">6. 🚀 Quick Start</span>
+## <span style="color:hsl(157,80%,58%)">6. 🚀 <a name="h-06-quick-start"><img src="images/icons/heading/README/06-quick-start.svg" height="36" align="middle" alt="Quick Start"></a></span>
 
 ### <span style="color:hsl(294,80%,58%)">1. Start the infrastructure</span>
 
@@ -285,7 +286,7 @@ mvn spring-boot:run -pl kafka-stream/orders-streams-app
 ---
 
 <a id="api-reference--events-producer-port-8080"></a>
-## <span style="color:hsl(347,80%,58%)">7. 🌐 API Reference — Events Producer (port 8080)</span>
+## <span style="color:hsl(347,80%,58%)">7. 🌐 <a name="h-07-api-reference-events-producer-port-8080"><img src="images/icons/heading/README/07-api-reference-events-producer-port-8080.svg" height="36" align="middle" alt="API Reference — Events Producer (port 8080)"></a></span>
 
 ### <span style="color:hsl(124,80%,58%)">POST /v1/libraryevent — Publish a new library event</span>
 
@@ -367,7 +368,7 @@ Response `201 Created` for `/partitions/2`: `{"key": "order-VIP-1002", "matchedS
 ---
 
 <a id="observability"></a>
-## <span style="color:hsl(39,80%,58%)">8. 📈 Observability</span>
+## <span style="color:hsl(39,80%,58%)">8. 📈 <a name="h-08-observability"><img src="images/icons/heading/README/08-observability.svg" height="36" align="middle" alt="Observability"></a></span>
 
 All modules expose Actuator endpoints:
 
@@ -394,7 +395,7 @@ Each module has its own Insomnia collection — import either or both: [`kafka-c
 ---
 
 <a id="running-tests"></a>
-## <span style="color:hsl(177,80%,58%)">9. 🧪 Running Tests</span>
+## <span style="color:hsl(177,80%,58%)">9. 🧪 <a name="h-09-running-tests"><img src="images/icons/heading/README/09-running-tests.svg" height="36" align="middle" alt="Running Tests"></a></span>
 
 ```bash
 # Unit + integration tests (all modules)
@@ -416,7 +417,7 @@ Most Kafka integration tests use [`@EmbeddedKafka`][EmbeddedKafka] and Confluent
 ---
 
 <a id="module-details"></a>
-## <span style="color:hsl(314,80%,58%)">10. 🏗️ Module Details</span>
+## <span style="color:hsl(314,80%,58%)">10. 🏗️ <a name="h-10-module-details"><img src="images/icons/heading/README/10-module-details.svg" height="36" align="middle" alt="Module Details"></a></span>
 
 ### <span style="color:hsl(92,80%,58%)">kafka-core/events-producer</span>
 

@@ -3,18 +3,21 @@
 Status: design approved 2026-10-15 — spec for review.
 Scope: `kafka-core/events-consumer-a` and `kafka-core/events-consumer-b` (identical Java code; only `application.yml` differs), `kafka-core/docker-compose.yml`, READMEs.
 
-## 1. What the user asked for
+<a id="1-what-the-user-asked-for"></a>
+## 1. <a name="h-01-what-the-user-asked-for"><img src="images/icons/heading/2026-10-15-library-events-retry-topic-design/01-what-the-user-asked-for.svg" height="36" align="middle" alt="What the user asked for"></a>
 
 - A record that fails with a ***recoverable*** error must not be re-published to its own topic. It goes to a ***different topic*** (a retry topic) with a ***counter header*** that is incremented on every hop.
 - The consumer of the retry topic checks the counter; when it reaches a ***configurable*** maximum, the record goes to the ***DLQ***.
 - Retries must not hold records in the application: "if it holds and the application crash or restart than it all starts again". Move the record to the retry topic ***immediately*** and let a ***scheduler*** retry it according to its configuration.
 
-## 2. Today, and the bug this replaces
+<a id="2-today-and-the-bug-this-replaces"></a>
+## 2. <a name="h-02-today-and-the-bug-this-replaces"><img src="images/icons/heading/2026-10-15-library-events-retry-topic-design/02-today-and-the-bug-this-replaces.svg" height="36" align="middle" alt="Today, and the bug this replaces"></a>
 
 - Main listener: transactional container (`KafkaTransactionManager`), `DefaultAfterRollbackProcessor` with `FixedBackOff(1 s, 2)`. After the in-place attempts the recoverer either dead-letters the record (`library-events.DLT`) or, for `RecoverableDataAccessException`, calls `LibraryEventsService.handleRecovery`.
 - `handleRecovery` re-publishes `(key, value)` to `library-events` with `sendDefault`: it ***drops all headers*** and has ***no attempt limit***. While the database is down, the record loops forever.
 
-## 3. Design
+<a id="3-design"></a>
+## 3. <a name="h-03-design"><img src="images/icons/heading/2026-10-15-library-events-retry-topic-design/03-design.svg" height="36" align="middle" alt="Design"></a>
 
 ### 3.1 Topics
 
@@ -98,7 +101,8 @@ Validated at startup (`max-attempts >= 1`, positive durations).
 
 While a record waits in the retry topic, newer events with the same key are processed from the main topic: per-key ***order is not kept across the two topics*** (an UPDATE can overtake its NEW). The README spells this out next to the coffee orders' `@RetryableTopic` (§23), which has the same trade-off but delays by pausing partitions until a due time.
 
-## 4. Testing
+<a id="4-testing"></a>
+## 4. <a name="h-04-testing"><img src="images/icons/heading/2026-10-15-library-events-retry-topic-design/04-testing.svg" height="36" align="middle" alt="Testing"></a>
 
 - ***Unit*** — the routing decision: first hop → retry with attempt 1; attempt 2 of 3 → retry with 3; attempt 3 of 3 → DLT; non-recoverable at any attempt → DLT; missing or malformed header.
 - ***Integration*** (existing consumer test set-up: embedded Kafka + Testcontainers PostgreSQL + mock Schema Registry; `app.retry.interval` set to an hour so the schedule never fires and the test calls the drain run directly):
@@ -108,12 +112,14 @@ While a record waits in the retry topic, newer events with the same key are proc
   4. a record re-queued during a run is not processed again in that run.
 - Existing tests that exercised `handleRecovery` are replaced by the above. Both consumer modules get the same tests.
 
-## 5. Documentation
+<a id="5-documentation"></a>
+## 5. <a name="h-05-documentation"><img src="images/icons/heading/2026-10-15-library-events-retry-topic-design/05-documentation.svg" height="36" align="middle" alt="Documentation"></a>
 
 - `kafka-core/README.md`: §14 (error handling) rewritten around the new flow, with a diagram; §18 configuration; `kafka-init` topic list; §31 test counts; the trade-off of 3.8.
 - Root `README.md`: test counts, any topic lists.
 
-## 6. Out of scope
+<a id="6-out-of-scope"></a>
+## 6. <a name="h-06-out-of-scope"><img src="images/icons/heading/2026-10-15-library-events-retry-topic-design/06-out-of-scope.svg" height="36" align="middle" alt="Out of scope"></a>
 
 - Growing delays / several retry topics (rejected in favour of one topic and a fixed schedule).
 - Re-driving records from the DLT.
