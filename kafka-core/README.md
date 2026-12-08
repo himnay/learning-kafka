@@ -55,7 +55,7 @@ For the broader repo architecture and core Kafka vocabulary, see the [root READM
 | Kafka broker | `confluentinc/cp-kafka:8.3.2` (KRaft, no ZooKeeper) | 3-node cluster |
 | Schema Registry | `confluentinc/cp-schema-registry:8.3.2` | Avro schemas, compatibility checks |
 | Avro + Confluent serializers | Avro 1.12.x, `kafka-avro-serializer` 8.4.1 | `KafkaAvroSerializer` / `KafkaAvroDeserializer` |
-| PostgreSQL | `postgres:19beta3` in compose, `postgres:18` in tests | library events + idempotency table |
+| PostgreSQL | `postgres:19` in compose, `postgres:18` in tests | library events + idempotency table |
 | Flyway | via `spring-boot-flyway` | schema migrations |
 | Hibernate | 7.4.13 | JPA, `ddl-auto: validate` only |
 | Testcontainers | Kafka + PostgreSQL | integration tests |
@@ -244,7 +244,7 @@ Offset:4  17  {"libraryEventType":"UPDATE", "book":{"bookId":5001,"bookName":"St
 | `kafka-1`, `kafka-2`, `kafka-3` | `9092`, `9093`, `9094` | `broker,controller`; RF 3, `min.insync.replicas=2`, 3 partitions by default, auto-create on; `__consumer_offsets` and `__transaction_state` RF 3 (`__transaction_state` min ISR 2) |
 | `kafka-init` | — | creates `library-events`, `library-events.retry`, `library-events.DLT`, `key-routing`, `coffee-orders` and the compacted `library-book-state` (3 partitions × RF 3, `min.insync.replicas=2`), creates the SCRAM users, prints layout and quorum, then exits |
 | `schema-registry` | `8085` | `cp-schema-registry:8.3.2`, schemas stored in `_schemas` |
-| `postgres` | `5435` | `postgres:19beta3`, db/user/password `library`, `wal_level=logical` for Debezium |
+| `postgres` | `5435` | `postgres:19`, db/user/password `library`, `wal_level=logical` for Debezium |
 | `debezium-plugin` | — | downloads the Debezium PostgreSQL connector 3.7.0.Final once into the `kafka-core-connect-plugins` volume, then exits |
 | `outbox-slot-init` | — | creates the publication and the `coffee_outbox_slot` replication slot as soon as PostgreSQL is healthy, then exits |
 | `kafka-connect` | `8083` | Connect worker; installs the JDBC connector 10.9.9 on start and loads the Debezium plugin from the shared volume |

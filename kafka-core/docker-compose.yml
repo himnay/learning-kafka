@@ -210,7 +210,7 @@ services:
 
   # ── PostgreSQL — library events store (same image as learning-totp) ──────
   postgres:
-    image: postgres:19beta3  # PostgreSQL 19 is still in beta (as of 2026); use 18 for anything stable
+    image: postgres:19
     container_name: kafka-core-postgres
     # wal_level=logical: Debezium reads the coffee outbox from the write-ahead log (logical decoding)
     command: postgres -c wal_level=logical
@@ -261,7 +261,7 @@ services:
   # the same transaction, so an order committed before the slot exists would never reach Kafka;
   # with the slot in place PostgreSQL keeps every change until Debezium (which reuses both) reads it.
   outbox-slot-init:
-    image: postgres:19beta3
+    image: postgres:19
     container_name: kafka-core-outbox-slot-init
     depends_on:
       postgres: { condition: service_healthy }
