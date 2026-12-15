@@ -26,6 +26,7 @@
     - ❓ [14.7 🔥 Schema Registry is down. What still works in events-producer?](#14-7-schema-registry-is-down-what-still-works-in-events)
     - ❓ [14.8 🔥 Why must `max.in.flight.requests.per.connection` stay ≤ 5 when the producer sends batches?](#14-8-max-in-flight-5)
     - ❓ [14.9 🔥 Idempotence on, `acks=all`, and sends fail with `ClusterAuthorizationException`. Why, and how do I fix it?](#14-9-cluster-authorization-failed)
+    - ❓ [14.10 🔥 Does the producer id (PID) change when the app restarts, or when a producer dies and a new one is created?](#14-10-does-the-pid-change-on-restart)
 
 ---
 
@@ -2034,6 +2035,49 @@ Confluent `cp-kafka` 8.3.2, 1 broker:
 | C1 | `Read` + `Describe` | refused 2,713 times in 1.6 s (slower through Docker); `ClusterAuthorizationException` |
 | C2 | `Write` + `Describe` | OK |
 | C3 | `IdempotentWrite` only | id issued; sends fail with `TopicAuthorizationException`; the broker logged the `Produce` refusals, none for `InitProducerId` |
+
+
+<a id="14-10-does-the-pid-change-on-restart"></a>
+### <span style="color:hsl(200,80%,50%)">14.10 🔥 Does the producer id (PID) change when the app restarts, or when a producer dies and a new one is created?</span>
+
+***Yes for an idempotent producer like this app's: every new `KafkaProducer` instance gets a new PID. Only a `transactional.id` gives a new instance the old PID back.***
+
+A PID belongs to a ***producer instance***, not to the application, the host or the `client.id`. Before its first send the instance asks a broker for one (`InitProducerId`); the broker hands out the next number from a block of 1000 the KRaft controller reserved for it. Nothing ties that number to the app, so a new instance can't ask for its old PID back.
+
+| What happens | PID | Epoch | Sequences |
+|---|---|---|---|
+| events-producer restarts (redeploy, crash, `kill -9`, pod rescheduled) | ***new*** | 0 | start at 0 on every partition |
+| A second instance runs next to the first (scale-out) | its own PID | 0 | its own; the two never collide |
+| Producer closed and recreated inside the running app (`DefaultKafkaProducerFactory.reset()`, a closed producer) | ***new*** | 0 | start at 0 |
+| Same instance, a batch fails and leaves the sequence uncertain (e.g. `delivery.timeout.ms` expires while it's in flight) | ***same*** | +1, bumped by the client itself (KIP-360) | reset to 0 |
+| Same instance, that epoch bump would overflow 32767 | ***new*** | 0 | 0 |
+| Transactional producer restarts with the ***same*** `transactional.id` | ***same*** — the coordinator looks it up in `__transaction_state` | +1, which fences the old instance ([§14.1](#14-1-zombie-fencing)) | 0 |
+| Transactional producer, `transactional.id` unused for `transactional.id.expiration.ms` (7 days) | ***new*** — the mapping expired | 0 | 0 |
+| Transactional producer, epoch exhausted (fast with transaction protocol v2, KIP-890, which bumps the epoch at the end of every transaction) | ***new***, handed over by the coordinator | 0 | 0 |
+
+In events-producer every `KafkaTemplate` (library events, key routing) is built from one `DefaultKafkaProducerFactory`, which creates ***one shared producer*** on the first send and keeps it for the life of the app — so ***one PID per app run***. With `factory.setProducerPerThread(true)` it would be one PID per sending thread.
+
+```text
+run 1   ProducerId set to 4001 with epoch 0   p0: seq 0 … 119
+        app killed; the ack for seq 100-119 never arrived
+run 2   ProducerId set to 7002 with epoch 0   p0: seq 0 …
+        broker: (7002, p0) is a stranger, seq 0 is a valid first batch → appended
+        (4001, p0) state sits unused until producer.id.expiration.ms (24 h), then dropped
+```
+
+- ***Consequence*** — idempotence dedupes retries ***within one instance***. A record the old instance had already written but never saw acked, and that the new one sends again, is written twice. This app never re-sends after a restart: a graceful shutdown flushes the accumulator in `close()`, and a crash loses it, so a restart can lose in-flight records but doesn't duplicate them ([§14.2](#14-2-201-but-no-event), [§14.4](#14-4-with-acks-all-and-idempotence-on-can-a-library-event)).
+- ***Why not just reuse the PID?*** — the new instance doesn't know the old one's last sequence per partition. It would start at 0, the broker would see a sequence far below the one it expects and reject it with `OutOfOrderSequenceException`. A `transactional.id` solves this by bumping the epoch: a new epoch means "sequences restart at 0", and the old epoch is fenced.
+- ***Old PIDs cost broker memory*** — each `(PID, partition)` keeps its last-5-batch state ([§14.8](#14-8-max-in-flight-5)) until `producer.id.expiration.ms` (24 h). An app that recreates producers in a loop (one per request) piles up thousands of dead PIDs; create the producer once and share it, as `KafkaTemplate` does.
+- ***If a PID must survive restarts*** — use a transactional producer with a `transactional.id` that is stable across restarts and unique per instance ([§10](#10-producer-concepts), *Transactions and zombie fencing*). Or accept the new PID and dedupe on the consumer side by `eventId`, which the consumers already do ([events-consumer §6](../events-consumer-a/README.md#6-idempotent-consumer)).
+- ***See it*** — the client logs `ProducerId set to … with epoch …` at `INFO` on start; restart the app and the number changes. On the broker side, `kafka-transactions describe-producers` lists every live PID that wrote to a partition, so after a restart both the old and the new one are there until the old one expires:
+
+```bash
+docker exec kafka-core-kafka-1 kafka-transactions --bootstrap-server kafka-1:29092 \
+  describe-producers --topic library-events --partition 0
+# ProducerId  ProducerEpoch  LatestCoordinatorEpoch  LastSequence  LastTimestamp  CurrentTransactionStartOffset
+# 4001        0              -1                      119           …              None
+# 7002        0              -1                      39            …              None
+```
 
 <!-- Library classes mentioned above, linked to their source at the versions this project builds with. -->
 
