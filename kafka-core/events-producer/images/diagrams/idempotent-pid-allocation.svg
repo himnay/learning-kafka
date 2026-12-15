@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="430" viewBox="0 0 1000 430" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>How an idempotent producer gets its PID</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4c8dff"/>
+    </marker>
+  </defs>
+
+  <rect width="1000" height="430" rx="14" fill="#1b1f24"/>
+
+  <!-- Producer -->
+  <rect x="40" y="75" width="170" height="75" rx="6" fill="#262c33" stroke="#e6edf3" stroke-width="2"/>
+  <text x="125" y="120" text-anchor="middle" font-size="22" fill="#e6edf3">Producer</text>
+
+  <!-- PID badge kept by the producer -->
+  <rect x="55" y="200" width="140" height="92" rx="16" fill="none" stroke="#4c8dff" stroke-width="3" transform="rotate(-6 125 246)"/>
+  <text x="125" y="236" text-anchor="middle" font-size="22" font-weight="bold" fill="#4c8dff" transform="rotate(-6 125 246)">PID 1001</text>
+  <text x="125" y="264" text-anchor="middle" font-size="15" fill="#4c8dff" transform="rotate(-6 125 246)">epoch 0</text>
+  <text x="125" y="325" text-anchor="middle" font-size="13" fill="#8b949e">kept in memory for</text>
+  <text x="125" y="343" text-anchor="middle" font-size="13" fill="#8b949e">this producer session</text>
+
+  <!-- Kafka cluster -->
+  <rect x="440" y="35" width="525" height="365" rx="6" fill="none" stroke="#e6edf3" stroke-width="1.5"/>
+  <text x="702" y="26" text-anchor="middle" font-size="20" fill="#e6edf3">Kafka Cluster</text>
+
+  <!-- Broker -->
+  <rect x="540" y="75" width="170" height="75" rx="6" fill="#262c33" stroke="#e6edf3" stroke-width="2"/>
+  <text x="625" y="120" text-anchor="middle" font-size="22" fill="#e6edf3">Broker</text>
+
+  <!-- Controller -->
+  <rect x="540" y="285" width="170" height="75" rx="6" fill="#262c33" stroke="#e6edf3" stroke-width="2"/>
+  <text x="625" y="320" text-anchor="middle" font-size="22" fill="#e6edf3">Controller</text>
+  <text x="625" y="343" text-anchor="middle" font-size="13" fill="#8b949e">(KRaft quorum)</text>
+
+  <!-- 1. Producer -> Broker -->
+  <line x1="212" y1="97" x2="536" y2="97" stroke="#4c8dff" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="240" y="85" font-size="16" font-style="italic" fill="#ff7b72">1.  Give me a unique ID</text>
+  <text x="240" y="63" font-size="13" fill="#8b949e">InitProducerId request</text>
+
+  <!-- 5. Broker -> Producer -->
+  <line x1="538" y1="130" x2="214" y2="130" stroke="#4c8dff" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="240" y="156" font-size="16" font-style="italic" fill="#ff7b72">5.  PID = 1001, epoch = 0</text>
+  <text x="240" y="175" font-size="13" fill="#8b949e">InitProducerId response</text>
+
+  <!-- 2. Broker -> Controller -->
+  <line x1="675" y1="152" x2="675" y2="281" stroke="#4c8dff" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="690" y="200" font-size="16" font-style="italic" fill="#ff7b72">2.  Pass the request</text>
+  <text x="714" y="220" font-size="16" font-style="italic" fill="#ff7b72">to the controller</text>
+  <text x="714" y="240" font-size="13" fill="#8b949e">AllocateProducerIds</text>
+
+  <!-- 4. Controller -> Broker -->
+  <line x1="575" y1="283" x2="575" y2="154" stroke="#4c8dff" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="563" y="225" text-anchor="end" font-size="16" font-style="italic" fill="#ff7b72">4.  PID = 1001</text>
+
+  <!-- 3. Controller picks next free PID -->
+  <text x="722" y="305" font-size="16" font-style="italic" fill="#ff7b72">3.  Pick the next free PID:</text>
+  <text x="746" y="325" font-size="16" font-style="italic" fill="#ff7b72">up to 1000 is used,</text>
+  <text x="746" y="345" font-size="16" font-style="italic" fill="#ff7b72">so it picks 1001</text>
+  <text x="746" y="368" font-size="13" fill="#8b949e">recorded in __cluster_metadata</text>
+</svg>

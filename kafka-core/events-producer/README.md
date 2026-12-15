@@ -289,6 +289,31 @@ public CoffeeOrderResponse place(CoffeeOrderRequest request, String correlationI
 
 The consumer half (the `processed_event` table) and the side-by-side comparison: [events-consumer §6](../events-consumer-a/README.md#6-idempotent-consumer). Why retries reorder or duplicate without it: [§10](#10-producer-concepts).
 
+<a id="6-1-how-the-pid-is-created"></a>
+### <span style="color:hsl(200,80%,58%)">How the producer gets its PID</span>
+
+<p align="center"><img src="images/diagrams/idempotent-pid-allocation.svg" width="900" alt="Producer asks a broker for a unique ID (InitProducerId); the broker asks the KRaft controller (AllocateProducerIds); the controller picks the next free PID, 1001, and records it in __cluster_metadata; the broker returns PID 1001, epoch 0 to the producer"></p>
+
+1. ***Before its first send***, a producer with `enable.idempotence=true` sends an `InitProducerId` request to a broker. (A transactional producer sends it to its transaction coordinator instead, and keeps its PID across restarts through the `transactional.id` — [§10](#10-producer-concepts), *Transactions and zombie fencing*.)
+2. ***The broker can't make the ID up itself*** — a PID must be unique across the whole cluster, so the counter belongs to the ***controller***. The broker asks for IDs with `AllocateProducerIds`.
+3. ***The controller picks the next free IDs*** — if everything up to `1000` is taken, the next is `1001` — and writes that to the metadata log (`__cluster_metadata`), so a new controller leader carries on from there and never hands out an ID twice.
+4. ***Controller → broker***, then 5. ***broker → producer***: `PID = 1001`, `epoch = 0`. The producer keeps both in memory and stamps them on every batch it sends.
+
+- ***Not one round trip to the controller per producer*** — the controller hands each broker a ***block of 1000 PIDs***; the broker serves `InitProducerId` from that block and asks the controller again only when the block is used up. The diagram shows the request that triggers a new block.
+- ***A PID lives only as long as the producer instance*** — restart events-producer and it gets a new PID, with sequences back at 0. Deduplication therefore covers retries ***within one producer session***, not a re-send after a restart ([§14.4](#14-4-with-acks-all-and-idempotence-on-can-a-library-event)).
+
+<a id="6-2-sequence-numbers-per-partition"></a>
+### <span style="color:hsl(40,80%,55%)">Where the PID goes: sequence numbers per partition in the record accumulator</span>
+
+<p align="center"><img src="images/diagrams/idempotent-sequence-numbers.svg" width="900" alt="The record accumulator builds one batch per topic-partition; every batch carries PID 1001, a BaseSequence and a LastSequence; Topic-A P0 holds seq 0-2, Topic-A P1 seq 0-1, Topic-B P0 seq 0-3; the next batch for Topic-A P0 starts at seq 3"></p>
+
+- ***The record accumulator*** (stage 3 of `send()`, [§10](#10-producer-concepts), *What `send()` does inside the client*) builds one open batch per topic-partition. Every batch is stamped with the producer's ***PID***, its ***epoch*** and a ***BaseSequence***; each record's sequence is `BaseSequence + its position in the batch`, so `LastSequence = BaseSequence + record count − 1`.
+- ***One counter per partition, not per producer*** — `Topic-A/P0`, `Topic-A/P1` and `Topic-B/P0` each start at `0` and count on their own. When Batch1 (`Topic-A/P0`, seq `0–2`) is closed, the next batch for `Topic-A/P0` starts at `3`.
+- ***On the broker***, the partition leader keeps, for each `(PID, partition)`, the sequence ranges of the last 5 batches it appended and expects the next batch to start at `LastSequence + 1`:
+  - ***same range again*** (a retry of a batch already written) → acknowledged with the original offset, ***not appended twice***;
+  - ***a gap*** (e.g. seq `5` when `3` is expected) → rejected with `OUT_OF_ORDER_SEQUENCE`, so the partition never gets records out of order.
+- Why the broker remembers exactly 5 batches, and what that means for `max.in.flight.requests.per.connection`: [§14.8](#14-8-max-in-flight-5).
+
 ### <span style="color:hsl(320,80%,58%)">Kafka transactions: why events-producer doesn't use them</span>
 
 `events-producer` sets ***no*** `spring.kafka.producer.transaction-id-prefix`, so its `KafkaTemplate` is not transactional and Boot creates no `KafkaTransactionManager`. That is a choice, not a gap:

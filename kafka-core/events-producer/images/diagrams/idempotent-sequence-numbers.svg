@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600" viewBox="0 0 1000 600" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Record accumulator: PID and per-partition sequence numbers on each batch</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e6edf3"/>
+    </marker>
+  </defs>
+
+  <rect width="1000" height="600" rx="14" fill="#1b1f24"/>
+
+  <!-- Stage 3: record accumulator -->
+  <text x="390" y="62" text-anchor="end" font-size="20" font-weight="bold" fill="#e6edf3" text-decoration="underline">Stage 3:</text>
+  <rect x="405" y="25" width="210" height="62" rx="4" fill="#262c33" stroke="#e6edf3" stroke-width="2"/>
+  <text x="510" y="51" text-anchor="middle" font-size="17" font-style="italic" fill="#e6edf3">RECORD</text>
+  <text x="510" y="74" text-anchor="middle" font-size="17" font-style="italic" fill="#e6edf3">ACCUMULATOR</text>
+
+  <line x1="480" y1="89" x2="380" y2="135" stroke="#e6edf3" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="510" y1="89" x2="610" y2="135" stroke="#e6edf3" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="540" y1="89" x2="840" y2="135" stroke="#e6edf3" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Left annotation -->
+  <g font-size="15" font-style="italic" fill="#ff7b72">
+    <text x="20" y="170">Sequence numbers are kept</text>
+    <text x="20" y="190">per topic-partition.</text>
+    <text x="20" y="230">When Batch1 is closed and a</text>
+    <text x="20" y="250">new batch is created for</text>
+    <text x="20" y="270">Topic-A / P0, its sequence</text>
+    <text x="20" y="290">numbers start from 3.</text>
+  </g>
+
+  <!-- Batch headers -->
+  <g font-size="16">
+    <g transform="translate(290,0)">
+      <text x="0" y="155" fill="#a5d6a7">Batch1:</text>
+      <text x="0" y="177" fill="#a5d6a7">Topic-A</text>
+      <text x="0" y="199" fill="#a5d6a7">Partition: P0</text>
+      <text x="0" y="221" fill="#f0b45b">PID: 1001</text>
+      <text x="0" y="243" fill="#f0b45b">BaseSequence: 0</text>
+      <text x="0" y="265" fill="#f0b45b">LastSequence: 2</text>
+    </g>
+    <g transform="translate(530,0)">
+      <text x="0" y="155" fill="#a5d6a7">Batch2:</text>
+      <text x="0" y="177" fill="#a5d6a7">Topic-A</text>
+      <text x="0" y="199" fill="#a5d6a7">Partition: P1</text>
+      <text x="0" y="221" fill="#f0b45b">PID: 1001</text>
+      <text x="0" y="243" fill="#f0b45b">BaseSequence: 0</text>
+      <text x="0" y="265" fill="#f0b45b">LastSequence: 1</text>
+    </g>
+    <g transform="translate(770,0)">
+      <text x="0" y="155" fill="#a5d6a7">Batch3:</text>
+      <text x="0" y="177" fill="#a5d6a7">Topic-B</text>
+      <text x="0" y="199" fill="#a5d6a7">Partition: P0</text>
+      <text x="0" y="221" fill="#f0b45b">PID: 1001</text>
+      <text x="0" y="243" fill="#f0b45b">BaseSequence: 0</text>
+      <text x="0" y="265" fill="#f0b45b">LastSequence: 3</text>
+    </g>
+  </g>
+
+  <!-- Batch bodies -->
+  <g font-size="16" fill="#e6edf3">
+    <rect x="285" y="285" width="175" height="165" rx="3" fill="#262c33" stroke="#e6edf3" stroke-width="1.5"/>
+    <text x="300" y="318">Event1: seq0</text>
+    <text x="300" y="356">Event2: seq1</text>
+    <text x="300" y="394">Event3: seq2</text>
+
+    <rect x="525" y="285" width="175" height="165" rx="3" fill="#262c33" stroke="#e6edf3" stroke-width="1.5"/>
+    <text x="540" y="318">Event8: seq0</text>
+    <text x="540" y="356">Event9: seq1</text>
+
+    <rect x="765" y="285" width="175" height="165" rx="3" fill="#262c33" stroke="#e6edf3" stroke-width="1.5"/>
+    <text x="780" y="318">Event1: seq0</text>
+    <text x="780" y="356">Event2: seq1</text>
+    <text x="780" y="394">Event3: seq2</text>
+    <text x="780" y="432">Event4: seq3</text>
+  </g>
+
+  <!-- To the sender / broker -->
+  <line x1="372" y1="452" x2="372" y2="490" stroke="#e6edf3" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="612" y1="452" x2="612" y2="490" stroke="#e6edf3" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="852" y1="452" x2="852" y2="490" stroke="#e6edf3" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="285" y="495" width="655" height="40" rx="4" fill="#262c33" stroke="#4c8dff" stroke-width="1.5"/>
+  <text x="612" y="521" text-anchor="middle" font-size="16" fill="#e6edf3">Sender → partition leader (ProduceRequest carries PID, epoch, BaseSequence)</text>
+
+  <text x="500" y="572" text-anchor="middle" font-size="14" fill="#8b949e">Broker remembers the last sequence per (PID, partition): a re-sent seq 0–2 on Topic-A/P0 is a duplicate and is not appended again.</text>
+</svg>
