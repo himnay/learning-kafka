@@ -24,6 +24,8 @@
     - ❓ [14.5 A VIP key sent to `POST /v1/key-routing/partitions/2` lands on partition 2, not 0. Bug?](#14-5-a-vip-key-sent-to-post-v1-key-routing-partitions-2)
     - ❓ [14.6 Why does zstd make key-routing batches bigger, but library-event batches 4× smaller?](#14-6-why-does-zstd-make-key-routing-batches-bigger-but)
     - ❓ [14.7 🔥 Schema Registry is down. What still works in events-producer?](#14-7-schema-registry-is-down-what-still-works-in-events)
+    - ❓ [14.8 🔥 Why must `max.in.flight.requests.per.connection` stay ≤ 5 when the producer sends batches?](#14-8-max-in-flight-5)
+    - ❓ [14.9 🔥 Idempotence on, `acks=all`, and sends fail with `ClusterAuthorizationException`. Why, and how do I fix it?](#14-9-cluster-authorization-failed)
 
 ---
 
@@ -646,6 +648,8 @@ sequenceDiagram
 | `SerializationException` | serializer failed: Schema Registry unreachable for an uncached schema, incompatible schema (`409`), bad payload | fix the schema or registry; nothing was sent |
 | `SecurityException: Forbidden com.learnkafka.avro.…` | Avro trusted packages not set ([§12](#12-gotchas)) | set `org.apache.avro.SERIALIZABLE_PACKAGES` |
 | `ProducerFencedException` / `InvalidProducerEpochException` | another producer took the `transactional.id` | close this producer |
+| `ClusterAuthorizationException: Cluster authorization failed.` | the broker refused an idempotent producer's `InitProducerId`: no `Write` on any topic (broker 2.8+), or no cluster `IdempotentWrite` (broker older than 2.8, Ranger, MSK IAM). Every time if the permission is missing; now and then if brokers, instances or periods differ | grant it; this app's producer (kafka-clients 4.2.2) then recovers by itself ([§14.9](#14-9-cluster-authorization-failed)) |
+| `TopicAuthorizationException: Not authorized to access topics: [...]` | no `Describe` (metadata) or no `Write` on that topic | `kafka-acls --add --allow-principal User:… --operation Write --topic …` |
 | `SaslAuthenticationException` | wrong SCRAM user or password ([kafka-core §11](../README.md#11-security-sasl-scram-over-tls)) | fix `KAFKA_USERNAME` / `KAFKA_PASSWORD` |
 
 - ***Retain and recover failed records*** — a failed send is lost unless the app stored it first. Library events only log the failure (the HTTP response has already gone out); coffee orders store the event in the outbox before anything is sent, which is the systematic version of "save failed records, retry later".
@@ -831,6 +835,1180 @@ A  wakes up: send() / commitTransaction() with epoch 5   → ProducerFencedExcep
 | Key routing | works — plain Strings, no registry |
 
 - ***Consumers*** have their own cache of writer schemas by id; new ids need the registry ([events-consumer §21](../events-consumer-a/README.md#21-q-and-a)).
+
+<a id="14-8-max-in-flight-5"></a>
+### <span style="color:hsl(265,80%,58%)">14.8 🔥 Why must `max.in.flight.requests.per.connection` stay ≤ 5 when the producer sends batches?</span>
+
+***Because the broker remembers only the last 5 batches of each producer per partition, and a retried batch must still be among them to be recognised as a duplicate.***
+
+`max.in.flight.requests.per.connection` is how many ProduceRequests the producer may have sent to one broker without an answer yet (default `5`; events-producer keeps the default, and the consumer apps set `5` explicitly). Each request carries at most ***one batch per partition*** ([§10](#10-producer-concepts), *What `send()` does inside the client*), so 5 requests in flight means at most 5 unacknowledged batches per partition.
+
+***Why more than 1*** — throughput. With `acks=all` each request waits until the followers have the batch. With 1 in flight the connection sits idle for that whole round trip; with 5 the next batches are already on the wire while the first is being replicated.
+
+***Why not more than 5*** — the idempotent producer ([§6](#6-idempotent-producer)) tags every batch with the producer id (PID) and a sequence range per partition. For each PID and partition the broker keeps the sequence ranges of the ***last 5*** batches it wrote, and nothing older:
+
+```text
+max.in.flight = 5, partition library-events-0, PID 4001
+req 1  batch seq   0-19  ─┐
+req 2  batch seq  20-39   │  all written by the leader,
+req 3  batch seq  40-59   │  no ack has reached the producer yet
+req 4  batch seq  60-79   │
+req 5  batch seq  80-99  ─┘
+ack for req 1 lost (timeout)  → producer retries seq 0-19
+broker: 0-19 is one of the last 5 batches for (4001, p0)
+        → DUPLICATE_SEQUENCE: answers with the original offset, appends nothing
+```
+
+With 6 in flight, batch `100-119` would already have pushed `0-19` out of the broker's memory. The retried `0-19` then matches nothing it remembers, and it isn't the next expected sequence (`120`) either, so the broker can't tell "already written" from "lost" and rejects it with `OutOfOrderSequenceException` — the guarantee is gone. Hence the client's rule, straight from the Kafka 4.2.2 docs: *"enabling idempotence requires the value of this configuration to be less than or equal to 5, because broker only retains at most 5 batches for each producer."*
+
+- ***Order is kept too*** — if req 2 fails (say `NOT_ENOUGH_REPLICAS`), the leader rejects reqs 3–5 with `OUT_OF_ORDER_SEQUENCE` because it still expects sequence `20`. The producer re-queues the batches in sequence order and sends `20-39` first, so the partition never sees `40-59` before `20-39`.
+- ***Without idempotence*** the same retry ***reorders*** (B lands before the retried A) or ***duplicates*** (A written twice). Before Kafka 1.0 (KAFKA-5494) the only safe value was `1`, at the cost of throughput.
+- ***Set it above 5*** with `enable.idempotence=true` set explicitly, as this app does, and the producer fails at startup with `ConfigException`. Left implicit, the client quietly turns idempotence off instead ([§10](#10-producer-concepts), *Duplicates and reordering on retry*).
+- ***Per connection, so per broker*** — partitions led by other brokers have their own 5. Raising throughput beyond that is a job for `linger.ms` / `batch.size` (bigger batches), not more requests in flight.
+
+<a id="14-9-cluster-authorization-failed"></a>
+### <span style="color:hsl(25,80%,55%)">14.9 🔥 Idempotence on, `acks=all`, and sends fail with `ClusterAuthorizationException: Cluster authorization failed.` Why, and how do I fix it?</span>
+
+***The error.*** The app logs these lines now and then, not at startup. One instance, oldest line first, application name changed:
+
+```text
+…/PROC/WEB/0]OUT {"ts":"2026-11-25T12:05:24.371+0000","application":"sample-app","loggerName":"org.apache.kafka.clients.producer.internals.TransactionManager","level":"INFO","message":"[Producer clientId=sample-producer-client] Abortable authorization error: Cluster authorization failed.. Transition the producer state to ABORTABLE_ERROR","threadId":63}
+…/PROC/WEB/0]OUT {"ts":"2026-11-25T12:05:24.372+0000","application":"sample-app","loggerName":"org.apache.kafka.clients.producer.internals.TransactionManager","level":"INFO","message":"[Producer clientId=sample-producer-client] Transiting to abortable error state due to org.apache.kafka.common.errors.ClusterAuthorizationException: Cluster authorization failed.","threadId":63}
+…/PROC/WEB/0]OUT {"ts":"2026-11-25T12:05:24.377+0000","application":"sample-app","loggerName":"org.apache.kafka.clients.producer.internals.TransactionManager","level":"INFO","message":"[Producer clientId=sample-producer-client] Transiting to abortable error state due to org.apache.kafka.common.errors.ClusterAuthorizationException: Cluster authorization failed.","threadId":63}
+…/PROC/WEB/0]OUT {"ts":"2026-11-25T12:05:24.382+0000","application":"sample-app","loggerName":"org.apache.kafka.clients.producer.internals.TransactionManager","level":"INFO","message":"[Producer clientId=sample-producer-client] Abortable authorization error: Cluster authorization failed.. Transition the producer state to ABORTABLE_ERROR","threadId":63}
+…/PROC/WEB/0]OUT {"ts":"2026-11-25T12:05:24.399+0000","application":"sample-app","loggerName":"org.apache.kafka.clients.producer.internals.TransactionManager","level":"INFO","message":"[Producer clientId=sample-producer-client] Abortable authorization error: Cluster authorization failed.. Transition the producer state to ABORTABLE_ERROR","threadId":63}
+```
+
+***Root cause.*** An idempotent producer needs a producer id before it can send. It gets one with an `InitProducerId` request to a broker. The broker refused that request: the app's principal had no permission the broker accepts for it. The producer then asks again and again. Those are the repeated lines.
+
+- ***Broker or client?*** The broker decides, from its ACLs. The client only decides when to ask, and what to do after a refusal.
+- `acks=all` plays no part. `enable.idempotence=true` is what makes the producer ask for an id.
+- Two versions matter, so this answer names them: ***broker X*** is the Kafka server, ***kafka-clients X*** is the library in the app.
+
+It shows up in two ways:
+
+| | [Case 1 — fails immediately](#14-9-case-1) | [Case 2 — fails intermittently](#14-9-case-2) |
+|---|---|---|
+| What you see | every send fails, on every instance, after every restart | some instances or some periods fail; the rest work |
+| Why | the permission is missing | brokers, instances or time give different answers |
+| Fix | grant the permission | grant `IdempotentWrite` on the cluster, then remove the difference |
+
+Neither shows at startup. Spring creates the producer at its first send, so the request and the error come then ([when the producer asks](#14-9-when)).
+
+<a id="14-9-log"></a>
+#### <span style="color:hsl(340,70%,50%)">Reading the log lines</span>
+
+| Log line | Meaning |
+|---|---|
+| `Abortable authorization error: Cluster authorization failed..` | a broker refused this producer's `InitProducerId` |
+| `Transiting to abortable error state due to …ClusterAuthorizationException` | the producer will retry: it fails the waiting records and asks again |
+
+What the lines tell us:
+
+- ***The producer id was refused, not a write.*** A refused write says `Not authorized to access topics`.
+- ***The client is kafka-clients 3.6.0 or newer.*** Older clients log `Transiting to fatal error state` once and give up. Newer ones retry until a broker says yes.
+- ***One producer is retrying.*** All lines come from one thread (63) and one client id. A refusal comes every 5–17 ms. That is one network round trip: there is no pause between retries.
+- ***Some lines are missing.*** Each refusal logs both lines, in this order. So these five lines mean at least four refusals.
+
+Does it match the lab?
+
+- ***Yes.*** Every lab test where the producer id was refused logged these two lines: same logger, INFO, one pair per refusal ([tests](#14-9-tests)).
+- ***One space differs.*** kafka-clients writes two spaces after `failed..`, in every version from 3.6.0 to 4.4.0. The paste has one. It was probably lost between the log and the paste.
+- ***Speed differs.*** The lab ran on one machine, so a stuck producer was refused 21,000–38,000 times a second. Over a real network each retry waits for the round trip: here about 60–200 a second.
+- ***Not shown:*** which broker refused, which principal it saw, why the producer asked at 12:05:24, and whether the lines stopped. [Diagnose](#14-9-diagnose) finds them.
+
+Your lines, from the lab ([K5.12](#14-9-tests)). Broker 2 refused 4 times. Then the producer asked broker 1 and got an id:
+
+```text
+07:22:37.908 INFO  TransactionManager - [Producer clientId=K5.12] Abortable authorization error: Cluster authorization failed..  Transition the producer state to ABORTABLE_ERROR
+07:22:37.909 INFO  TransactionManager - [Producer clientId=K5.12] Transiting to abortable error state due to org.apache.kafka.common.errors.ClusterAuthorizationException: Cluster authorization failed.
+07:22:37.912 INFO  TransactionManager - [Producer clientId=K5.12] Abortable authorization error: Cluster authorization failed..  Transition the producer state to ABORTABLE_ERROR
+07:22:37.913 INFO  TransactionManager - [Producer clientId=K5.12] Transiting to abortable error state due to org.apache.kafka.common.errors.ClusterAuthorizationException: Cluster authorization failed.
+07:22:37.913 INFO  TransactionManager - [Producer clientId=K5.12] Abortable authorization error: Cluster authorization failed..  Transition the producer state to ABORTABLE_ERROR
+07:22:37.913 INFO  TransactionManager - [Producer clientId=K5.12] Transiting to abortable error state due to org.apache.kafka.common.errors.ClusterAuthorizationException: Cluster authorization failed.
+07:22:37.914 INFO  TransactionManager - [Producer clientId=K5.12] Abortable authorization error: Cluster authorization failed..  Transition the producer state to ABORTABLE_ERROR
+07:22:37.914 INFO  TransactionManager - [Producer clientId=K5.12] Transiting to abortable error state due to org.apache.kafka.common.errors.ClusterAuthorizationException: Cluster authorization failed.
+07:22:37.914 INFO  TransactionManager - [Producer clientId=K5.12] ProducerId set to 17 with epoch 0
+```
+
+***The last line ends the burst.*** `ProducerId set to … with epoch …` (INFO, same logger) means the producer now has its id. Look for it after your lines ([Diagnose](#14-9-diagnose), step 1).
+
+<a id="14-9-acl"></a>
+#### <span style="color:hsl(185,70%,38%)">What an ACL is, and how the broker checks it</span>
+
+***An ACL is a rule stored in the cluster: "principal P may do operation O on resource R, from host H".*** Before a broker handles a request, its ***authorizer*** checks the ACLs. Without an authorizer nothing is checked; this repo's compose cluster has none.
+
+An ACL, as `kafka-acls --list` prints it:
+
+```text
+Current ACLs for resource `ResourcePattern(resourceType=TOPIC, name=library-events, patternType=LITERAL)`:
+        (principal=User:events-producer, host=*, operation=WRITE, permissionType=ALLOW)
+```
+
+| Part | Meaning | Example |
+|---|---|---|
+| resource | what is protected: a `Topic`, a `Group`, the `Cluster`, … The name can be exact, a prefix, or `*` | topic `library-events` |
+| principal | who: `User:<name>`. `User:*` means anyone. Must match exactly, including case | `User:events-producer` |
+| host | the client's IP address, or `*` for any | `*` |
+| operation | `Read`, `Write`, `Describe`, `IdempotentWrite`, …, or `All` | `Write` |
+| permission | `ALLOW` or `DENY` | `ALLOW` |
+
+How a request is checked:
+
+1. ***Who is it?*** The broker sets the principal when the client connects. SASL: the login name. mTLS: the certificate's subject ([below](#14-9-acl-cert)). No login: `User:ANONYMOUS`.
+2. ***What does the request need?***
+
+   | Request from this producer | Needs |
+   |---|---|
+   | `Metadata` for `library-events` | `Describe` on the topic |
+   | `InitProducerId` (get a producer id) | `IdempotentWrite` on the cluster, ***or*** `Write` on any topic ([details](#14-9-check)) |
+   | `Produce` to `library-events` | `Write` on the topic |
+
+3. ***Decide.***
+
+```mermaid
+flowchart TD
+    Q["Request: principal, host, operation, resource"] --> S{"Super user?"}
+    S -- yes --> A["ALLOWED"]
+    S -- no --> D{"A matching DENY ACL?"}
+    D -- yes --> N["DENIED"]
+    D -- no --> W{"A matching ALLOW ACL?"}
+    W -- yes --> A2["ALLOWED"]
+    W -- no --> N2["DENIED, unless the resource has no ACLs and allow.everyone.if.no.acl.found=true"]
+```
+
+- An ALLOW for `Read`, `Write`, `Delete` or `Alter` also allows `Describe`.
+- Decisions go to the broker logger `kafka.authorizer.logger`: refusals at INFO, approvals at DEBUG. The two `InitProducerId` checks log only at TRACE, so a refused producer id leaves no line at INFO ([M6, M8](#14-9-tests)).
+- An ACL change goes to the controller and reaches each broker shortly after, one broker at a time ([2c](#14-9-case-2c)).
+
+<a id="14-9-acl-cert"></a>
+##### <span style="color:hsl(185,60%,32%)">The principal from a client certificate (`kafka-producer.p12`)</span>
+
+With mTLS, the app's keystore (`ssl.keystore.location`, here `kafka-producer.p12`) holds its private key and certificate. The broker uses the certificate twice:
+
+1. ***To trust the client.*** In the TLS handshake the certificate must be signed by a CA in the broker's truststore, and be in date. A failure here gives `SslAuthenticationException`; ACLs are not involved yet.
+2. ***To name the client.*** The broker takes the certificate's ***subject***, applies `ssl.principal.mapping.rules`, and adds `User:`. ACLs must match that name.
+
+Nothing else in the file is used for the name: not the alternative names (SAN), the issuer, the alias, the file name or `client.id`.
+
+```mermaid
+sequenceDiagram
+    participant P as Producer (kafka-producer.p12)
+    box rgba(128,128,128,0.12) Kafka broker
+        participant B as mTLS listener
+        participant Z as Authorizer (ACLs)
+    end
+    P->>B: TLS handshake, sends its certificate
+    B->>B: signed by a trusted CA and in date, so the client is trusted
+    B->>B: principal = User: + subject, after ssl.principal.mapping.rules
+    P->>B: InitProducerId
+    B->>Z: IdempotentWrite on the cluster, for User:events-producer?
+    Z-->>B: DENIED, no matching ACL
+    B->>Z: Write on any topic, for User:events-producer?
+    Z-->>B: ALLOWED, by the ACL User:events-producer Write topic library-events
+    B-->>P: producer id
+```
+
+Example: a certificate with subject `CN=events-producer, OU=payments, O=Acme, L=London, C=GB`.
+
+| `ssl.principal.mapping.rules` on the broker | Principal |
+|---|---|
+| `DEFAULT` (the default) | `User:CN=events-producer,OU=payments,O=Acme,L=London,C=GB` |
+| `RULE:^CN=([^,]+),.*$/$1/,DEFAULT` (keep the CN) | `User:events-producer` |
+
+The ACL must contain that exact text: CN first, no spaces after the commas. Tools print the subject differently, and only one form is Kafka's:
+
+```text
+keytool -list -v                                Owner: CN=events-producer, OU=payments, O=Acme, L=London, C=GB
+openssl x509 -noout -subject                    subject=C=GB, L=London, O=Acme, OU=payments, CN=events-producer
+openssl x509 -noout -subject -nameopt RFC2253   subject=CN=events-producer,OU=payments,O=Acme,L=London,C=GB    <- Kafka's form
+```
+
+Tested on broker 4.2.2 with this certificate, `Write` and `Describe` on `library-events` ([M1–M5](#14-9-tests)):
+
+| ACL principal | Mapping rule | Result |
+|---|---|---|
+| `User:events-producer` | none | refused; sends fail with `TopicAuthorizationException` |
+| `User:CN=events-producer, OU=payments, O=Acme, L=London, C=GB` (keytool's form) | none | refused |
+| `User:C=GB, L=London, O=Acme, OU=payments, CN=events-producer` (openssl's form) | none | refused |
+| `User:CN=events-producer,OU=payments,O=Acme,L=London,C=GB` | none | OK |
+| `User:events-producer` | keep the CN | OK |
+
+The broker log shows the name a certificate became. A refusal, at INFO:
+
+```text
+Principal = User:CN=events-producer,OU=payments,O=Acme,L=London,C=GB is Denied operation = DESCRIBE from host = 127.0.0.1 on resource = Topic:LITERAL:library-events for request = Metadata with resourceRefCount = 1 based on rule DefaultDeny
+```
+
+An approval, with the ACL that matched, at DEBUG:
+
+```text
+Principal = User:events-producer is Allowed operation = WRITE from host = 127.0.0.1 on resource = Topic:LITERAL:library-events for request = Produce with resourceRefCount = 1 based on rule MatchingAcl(acl=StandardAcl[resourceType=TOPIC, resourceName=library-events, patternType=LITERAL, principal=User:events-producer, host=*, operation=WRITE, permissionType=ALLOW])
+```
+
+Watch out for:
+
+- ***Different certificates are different principals.*** A renewed certificate with another subject, or one certificate per instance, needs its own ACLs ([2b](#14-9-case-2b)).
+- ***Every broker must map the same way.*** A broker with other `ssl.principal.mapping.rules` turns the same certificate into another name ([2a](#14-9-case-2a)).
+- ***SASL_SSL works differently.*** There the SASL login is the principal, not the certificate. This repo's events-producer works that way (SCRAM user `events-producer`).
+
+<a id="14-9-check"></a>
+#### <span style="color:hsl(160,80%,38%)">What the broker checks for `InitProducerId`</span>
+
+The request passes if the principal has either:
+
+- ***`IdempotentWrite` on the cluster.*** Every broker and authorizer accepts it.
+- ***`Write` on any topic.*** Accepted since broker 2.8, by Kafka's own authorizer. Apache Ranger's plugin never accepts it, and Amazon MSK with IAM only accepts write access to all topics. With those, only the cluster permission works.
+
+That is why the app can publish with `enable.idempotence=false`. Without idempotence it never sends `InitProducerId`, and a write only needs `Write` on its topic.
+
+Why a cluster permission and not a topic one:
+
+- The request names no topic. The producer sends it before its first record.
+- The producer id is valid in the whole cluster, for every partition of every topic.
+- Since broker 2.8, `Write` on any topic also counts, because idempotence became the client default ([KIP-679](https://cwiki.apache.org/confluence/display/KAFKA/KIP-679%3A+Producer+will+enable+the+strongest+delivery+guarantee+by+default)).
+
+<a id="14-9-when"></a>
+#### <span style="color:hsl(280,65%,55%)">When the producer asks for its id</span>
+
+The broker checks only when the producer asks. kafka-clients asks:
+
+- ***when the producer is created.*** Spring creates it at its first send, not at startup. events-producer has two producers: one for library events, and one created at the first key-routing call.
+- ***right after a refusal***, again and again, until a broker says yes.
+
+A running producer does not ask again when a send fails, for example on a timeout or a missing topic `Write`. It keeps its id. So a new chance of this error comes only with a new producer: a deploy, a restart, a scale-out, a crash, the first use of a feature with its own producer, or Spring replacing the producer (`producerFactory.reset()`, `maxAge`).
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant P as Producer
+    box rgba(128,128,128,0.12) Kafka broker
+        participant B as Request handler
+        participant Z as Authorizer (ACLs)
+    end
+    Note over App: startup, no producer yet
+    App->>P: first send(), Spring creates the producer
+    P->>B: InitProducerId
+    B->>Z: IdempotentWrite on the cluster? Write on any topic?
+    Z-->>B: ALLOWED
+    B-->>P: producer id 10
+    App->>P: more sends
+    P->>B: Produce, id 10
+    B->>Z: Write on topic library-events?
+    Z-->>B: ALLOWED
+    Note over P: a failed send keeps id 10, no new InitProducerId
+    Note over App: restart, new instance or reset()
+    App->>P: first send() of a new producer
+    P->>B: InitProducerId
+    B->>Z: checked again, with today's ACLs
+```
+
+Tested ([K2, K6](#14-9-tests)): neither a timed-out send nor 7 sends refused with `TopicAuthorizationException` made a running producer ask again.
+
+<a id="14-9-after-refusal"></a>
+#### <span style="color:hsl(215,80%,55%)">After a refusal: the retry loop</span>
+
+kafka-clients 3.6.0+ does not give up. It fails the waiting records and asks again at once, usually the same broker. When a broker says yes, the same producer sends normally, with no restart. Older clients stop at the first refusal.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant P as Producer (kafka-clients 3.6.0+)
+    box rgba(128,128,128,0.12) Kafka broker
+        participant B as Request handler
+        participant Z as Authorizer (ACLs)
+    end
+    App->>P: send()
+    P->>B: InitProducerId
+    B->>Z: IdempotentWrite on the cluster? Write on any topic?
+    Z-->>B: DENIED
+    B-->>P: CLUSTER_AUTHORIZATION_FAILED
+    Note over P: logs Abortable authorization error
+    P-->>App: send fails with ClusterAuthorizationException
+    loop at once, no pause
+        P->>B: InitProducerId
+        B->>Z: same checks
+        Z-->>B: DENIED
+        B-->>P: CLUSTER_AUTHORIZATION_FAILED
+    end
+    Note over Z: the permission is granted
+    P->>B: InitProducerId
+    B->>Z: same checks
+    Z-->>B: ALLOWED
+    B-->>P: producer id
+    App->>P: send()
+    P-->>App: OK, no restart
+```
+
+While it loops:
+
+- ***Sends fail*** with `ClusterAuthorizationException`. A `send()` can also throw `KafkaException: Cannot execute transactional method because we are in an error state`. In the lab, granting the permission mid-loop fixed the next send, with a plain producer and with Spring ([K3](#14-9-tests)).
+- ***The app log fills*** with the two INFO lines above, once per refusal. Failed sends add `ERROR … Aborting producer batches due to fatal error`; despite the word, it is not fatal here.
+- ***The broker gets one request per round trip.*** In the lab, 3 instances made 859,403 refusals in 9 s, and broker CPU went from 0.36 s to 22.6 s ([K4](#14-9-tests)).
+- ***The broker log stays empty*** at INFO. Only TRACE shows these refusals ([M8](#14-9-tests)).
+
+<a id="14-9-case-1"></a>
+#### <span style="color:hsl(0,75%,55%)">Case 1 — fails immediately: the permission is missing</span>
+
+Every broker refuses, every time. The first send after every start fails, and so does every send after it.
+
+```mermaid
+sequenceDiagram
+    participant P as Producer
+    box rgba(128,128,128,0.12) Any broker
+        participant B as Request handler
+        participant Z as Authorizer (ACLs)
+    end
+    P->>B: InitProducerId
+    B->>Z: IdempotentWrite on the cluster, for this principal?
+    Z-->>B: DENIED
+    B->>Z: Write on any topic, for this principal?
+    Z-->>B: DENIED
+    B-->>P: CLUSTER_AUTHORIZATION_FAILED
+    Note over P,Z: the same answer from every broker, every time
+```
+
+Common reasons:
+
+- consumer credentials in the producer: only `Read`;
+- the ACL names a different principal: other case (`User:Writer` for `writer`), or another form of the certificate subject ([above](#14-9-acl-cert));
+- the ACL allows only another host;
+- a DENY `Write` on topic `*`;
+- Ranger or MSK IAM with topic permissions only.
+
+Tested on two brokers 4.2.2 ([K1](#14-9-tests)):
+
+| The principal has | Result |
+|---|---|
+| `Read` + `Describe` (consumer credentials) | refused |
+| `Write` for `User:Writer`; the app logs in as `writer` | refused: case matters |
+| `Write` from host `10.9.9.9` only | refused |
+| `Write`, plus DENY `Write` on topic `*` | refused |
+| no ACL | refused; sends fail with `TopicAuthorizationException` |
+| `Write` on the topic: exact, prefix, `*`, `User:*`, or from the app's host | OK |
+| `IdempotentWrite` on the cluster only | id issued, but sends fail with `TopicAuthorizationException` |
+
+***Fix:*** grant `Write` and `Describe` on every topic the app writes to, for the exact principal:
+
+```bash
+kafka-acls --bootstrap-server … --command-config admin.properties --add \
+  --allow-principal User:events-producer --operation Write --operation Describe \
+  --topic library-events --topic key-routing
+```
+
+- Ranger: add ***Idempotent Write*** on the ***cluster*** resource.
+- MSK with IAM: allow `kafka-cluster:WriteDataIdempotently` on the cluster ([AWS](https://docs.aws.amazon.com/msk/latest/developerguide/kafka-actions.html)).
+
+The running app recovers by itself after the grant.
+
+<a id="14-9-case-2"></a>
+#### <span style="color:hsl(35,85%,45%)">Case 2 — fails intermittently: the answer differs</span>
+
+It works most of the time. The permission exists only for some brokers, some instances or some periods. A producer finds out when it asks for its id, so failures start after a deploy, a restart, a scale-out or a new producer.
+
+| | Differs by | Example | What you see |
+|---|---|---|---|
+| [2a](#14-9-case-2a) | broker | one broker has other authorizer settings or mapping rules | random: some new producers get stuck on the refusing broker |
+| [2b](#14-9-case-2b) | instance | instances use different certificates, or the ACLs allow only some hosts | the same instances fail every time |
+| [2c](#14-9-case-2c) | time | ACLs deleted and created again by automation | producers created in the gap fail, then recover |
+
+***Fix:***
+
+| | Fix |
+|---|---|
+| 2a | grant `IdempotentWrite` on the cluster: every broker accepts it. Then make the brokers' settings the same |
+| 2b | one principal for every instance (the same certificate subject); ACL host `*` |
+| 2c | add the new ACL before removing the old one; finish ACL changes before restarting the app |
+
+Producers still looping pick up the fix by themselves.
+
+<a id="14-9-case-2a"></a>
+##### <span style="color:hsl(200,70%,45%)">2a — brokers disagree</span>
+
+A new producer asks one broker. If it refuses, the producer asks again at once, usually the same broker. It ends in one of two ways:
+
+- ***It reaches a broker that says yes.*** A short burst of lines, then `ProducerId set to`. Sends work.
+- ***It stays on the refusing broker.*** The lines go on, and every send fails until the producer is replaced. The next restart may pick a good broker.
+
+```mermaid
+sequenceDiagram
+    participant P1 as Producer, instance 1
+    participant P2 as Producer, instance 2
+    box rgba(128,128,128,0.12) Broker 1
+        participant B1 as Request handler
+        participant A1 as Authorizer (ACLs)
+    end
+    box rgba(128,128,128,0.12) Broker 2
+        participant B2 as Request handler
+        participant A2 as Authorizer (ACLs)
+    end
+    P1->>B1: InitProducerId
+    B1->>A1: Write on any topic?
+    A1-->>B1: ALLOWED
+    B1-->>P1: producer id
+    Note over P1: all sends OK
+    P2->>B2: InitProducerId
+    B2->>A2: Write on any topic?
+    A2-->>B2: DENIED, this broker has other settings
+    B2-->>P2: CLUSTER_AUTHORIZATION_FAILED
+    loop the same broker again
+        P2->>B2: InitProducerId
+        B2->>A2: Write on any topic?
+        A2-->>B2: DENIED
+        B2-->>P2: CLUSTER_AUTHORIZATION_FAILED
+    end
+    Note over P2: all sends fail until restart
+```
+
+Tested with 2 brokers, where broker 2 refuses, and 12 new producers ([K5](#14-9-tests)):
+
+| Producers | Result |
+|---|---|
+| 7 | asked broker 1 first: OK |
+| 4 | refused by broker 2 1 to 6 times, then got an id from broker 1 within 10 ms. No send failed |
+| 1 | stuck on broker 2: refused 54,052 times in 1.6 s, every send failed |
+
+Brokers disagree when they are configured differently (`authorizer.class.name`, `super.users`, `ssl.principal.mapping.rules`, a plugin on some brokers only), or when a plugin such as Ranger has an old copy of the policies on one broker.
+
+<a id="14-9-case-2b"></a>
+##### <span style="color:hsl(150,60%,38%)">2b — instances differ</span>
+
+Each instance connects with its own principal and IP address. If the ACLs match only some instances, those always work and the others always fail. Behind a load balancer it looks random.
+
+```mermaid
+sequenceDiagram
+    participant I1 as Instance 1 (User:events-producer)
+    participant I2 as Instance 2 (renewed certificate, User:events-producer-v2)
+    box rgba(128,128,128,0.12) Kafka broker
+        participant B as Request handler
+        participant Z as Authorizer (ACLs)
+    end
+    I1->>B: InitProducerId
+    B->>Z: Write on any topic, for User:events-producer?
+    Z-->>B: ALLOWED, ACL for User:events-producer
+    B-->>I1: producer id
+    I2->>B: InitProducerId
+    B->>Z: Write on any topic, for User:events-producer-v2?
+    Z-->>B: DENIED, no ACL for this principal
+    B-->>I2: CLUSTER_AUTHORIZATION_FAILED
+    Note over I2: fails after every restart
+```
+
+Typical causes:
+
+- a renewed or different certificate on some instances: new subject, new principal;
+- a secret updated on some instances only;
+- ACLs with a fixed host (`--allow-host`), while instances move or sit behind NAT.
+
+Tested: [K1](#14-9-tests) for the host, [M1–M5](#14-9-tests) for certificate principals.
+
+<a id="14-9-case-2c"></a>
+##### <span style="color:hsl(320,65%,50%)">2c — the permission is gone for a while</span>
+
+The ACL is removed and comes back: automation that deletes and re-creates ACLs, a policy rewrite, or a change still on its way to the brokers. Running producers already have their id, so their sends fail with `TopicAuthorizationException` instead. Only producers created in the gap get this error. A deploy that changes ACLs and restarts the app at the same time is the usual trigger.
+
+```mermaid
+sequenceDiagram
+    participant Ops as ACL automation
+    participant Old as Running producer
+    participant New as New producer
+    box rgba(128,128,128,0.12) Kafka broker
+        participant B as Request handler
+        participant Z as Authorizer (ACLs)
+    end
+    Ops->>Z: delete the Write ACL
+    Old->>B: Produce
+    B->>Z: Write on topic library-events?
+    Z-->>B: DENIED
+    B-->>Old: TOPIC_AUTHORIZATION_FAILED
+    Note over Old: keeps its id
+    New->>B: InitProducerId
+    B->>Z: IdempotentWrite on the cluster? Write on any topic?
+    Z-->>B: DENIED
+    B-->>New: CLUSTER_AUTHORIZATION_FAILED, it retries
+    Ops->>Z: create the Write ACL again
+    New->>B: InitProducerId
+    B->>Z: same checks
+    Z-->>B: ALLOWED
+    B-->>New: producer id
+    Note over Old,New: both OK again
+```
+
+Tested: `Write` removed for 3.3 s ([K6](#14-9-tests)):
+
+| Producer | During the gap | After |
+|---|---|---|
+| running before the gap | 7 sends failed with `TopicAuthorizationException` | OK |
+| created 0.7 s into the gap | 6 sends failed with `ClusterAuthorizationException`; 77,179 refusals | OK as soon as the ACL was back |
+
+<a id="14-9-diagnose"></a>
+#### <span style="color:hsl(130,60%,38%)">Diagnose</span>
+
+The log lines prove a refused producer id. Now find what they do not show:
+
+1. ***Did the lines stop?*** In the same instance's log, look after 12:05:24.399 for `[Producer clientId=sample-producer-client] ProducerId set to`.
+   - Found soon after: the producer got its id, most likely from another broker ([2a](#14-9-case-2a)). In the lab, such producers lost no sends (K5).
+   - Not found, and the two lines go on: the producer is stuck. Every send fails until a broker says yes or the app restarts.
+2. ***What do the sends fail with?*** `ClusterAuthorizationException`: ACLs match the principal for the topic, but it has no `Write` the broker accepts. `TopicAuthorizationException`: no ACL matches the principal at all, so check its exact text.
+3. ***Which principal?*** For a certificate: `openssl pkcs12 -in kafka-producer.p12 -nokeys -clcerts | openssl x509 -noout -subject -nameopt RFC2253`, then apply the brokers' `ssl.principal.mapping.rules`. Compare with `kafka-acls … --list --principal <principal>`. Check the certificate of every instance.
+4. ***Which instances, and for how long?***
+
+   | Pattern in the app logs | Likely case |
+   |---|---|
+   | the same instance, after every start | 2b |
+   | random instances; a failing one stays failed until restart | 2a |
+   | several instances at once, all recover together | 2c |
+
+5. ***Why did the producer ask at 12:05:24?*** It asks when it is created. `…/PROC/WEB/0` is instance 0 (Cloud Foundry style). Compare with its start time (`cf app <app>`), its restarts (`cf events <app>`), deploys and ACL changes.
+6. ***Which broker?*** In the app, `logging.level.org.apache.kafka.clients.producer.internals.Sender=DEBUG` logs `… InitProducerIdRequestData(…) to node N`. On the brokers, the metric `kafka.network:type=RequestMetrics,name=ErrorsPerSec,request=InitProducerId,error=CLUSTER_AUTHORIZATION_FAILED` counts refusals. For detail, set `kafka.authorizer.logger` to TRACE on a broker for a short time: it logs each refused check with the principal and host ([M8](#14-9-tests)).
+
+<a id="14-9-confluent"></a>
+#### <span style="color:hsl(250,70%,60%)">Confluent brokers</span>
+
+Same cause and same cases. What to grant:
+
+| Broker | Grant |
+|---|---|
+| Confluent Platform 6.2+ (Apache Kafka 2.8+ inside) | as for Apache: `Write` on the topic |
+| Confluent Server with RBAC | `DeveloperWrite` on the topic ([RBAC](https://docs.confluent.io/platform/current/security/authorization/rbac/rbac-cli-quickstart.html)) |
+| Confluent Cloud | `WRITE` on the topic; if the error stays, `IDEMPOTENT_WRITE` on the cluster ([ACLs](https://docs.confluent.io/cloud/current/security/access-control/acls/operations.html)) |
+
+Tested: `cp-kafka` 8.3.2 behaves like Apache 4.2.2 ([C1–C3](#14-9-tests)). Confluent Server and Cloud were not tested.
+
+<a id="14-9-tests"></a>
+#### <span style="color:hsl(10,70%,50%)">Tests and results</span>
+
+`lab.sh` below reproduces every "tested" above. It starts real brokers on this machine (Apache Kafka 4.2.2, and Confluent 8.3.2 in Docker), sets ACLs, and runs producers with this app's settings: `enable.idempotence=true`, `acks=all`, `retries=10`, `retry.backoff.ms=1000`, `linger.ms=20`, `zstd`.
+
+- Needs JDK 21+, Maven, Docker (Confluent tests only), and free ports 49600–49830.
+- Run `bash lab.sh`: about 4 minutes once Maven has the jars. One group only: `bash lab.sh kraft`, `mtls` or `confluent`.
+- `lab.FlagAuthorizer` is Kafka's authorizer, except that it says no to "`Write` on any topic?" while a flag file exists, like Ranger. It plays a broker that disagrees.
+
+Every test with a refused producer id logged your two lines, one pair per refusal: K1.1–K1.5, K1.13, K3, K4, K5 (5 of the 12 producers), K6.2, M1–M3, M6, M8 and C1. Tests where the id was granted logged neither line.
+
+<details>
+<summary><code>lab.sh</code></summary>
+
+```bash
+#!/usr/bin/env bash
+# Reproduces the tests in events-producer README §14.9: an idempotent producer with this app's producer settings,
+# against real brokers with ACLs: Apache Kafka 4.2.2 (KRaft; SASL/PLAIN, or mTLS with a client certificate)
+# and Confluent cp-kafka 8.3.2.
+# Needs JDK 21+ (run on 25), Maven, Docker (Confluent group only), free localhost ports 49600-49830.
+# Run: bash lab.sh [kraft] [mtls] [confluent]     (no argument: all three groups)
+# Work dir: $LAB, a new temp dir by default. Broker and client logs stay there; results go to stdout.
+set -uo pipefail
+LAB=${LAB:-$(mktemp -d "${TMPDIR:-/tmp}/cluster-auth-lab.XXXXXX")}
+mkdir -p "$LAB" && cd "$LAB" || exit 1
+JAVA=${JAVA:-java}
+JAVAC=${JAVAC:-javac}
+KEYTOOL=${KEYTOOL:-keytool}
+CID=MkU3OEVBNTcwNTJENDM2Qk
+JAAS='org.apache.kafka.common.security.plain.PlainLoginModule required user_admin="admin-secret" user_writer="writer-secret";'
+declare -A PID=()
+echo "work dir: $LAB"
+
+# ---------------------------------------------------------------- jars, one directory per Kafka version
+deps() { # deps VERSION [extra <dependency> elements]: every runtime jar of kafka_2.13:VERSION into deps/VERSION/lib
+  [ -d "deps/$1/lib" ] && return
+  mkdir -p "deps/$1"
+  cat > "deps/$1/pom.xml" <<EOF
+<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+  <groupId>lab</groupId><artifactId>kafka-$1</artifactId><version>1</version><packaging>pom</packaging>
+  <dependencies>
+    <dependency><groupId>org.apache.kafka</groupId><artifactId>kafka_2.13</artifactId><version>$1</version></dependency>
+    ${2:-}
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId><version>2.0.20</version></dependency>
+    <dependency><groupId>ch.qos.logback</groupId><artifactId>logback-classic</artifactId><version>1.5.38</version></dependency>
+  </dependencies>
+</project>
+EOF
+  (cd "deps/$1" && mvn -q ${MVN_OPTS:-} dependency:copy-dependencies -DoutputDirectory=lib -DincludeScope=runtime) || exit 1
+}
+deps 4.2.2 '<dependency><groupId>org.apache.kafka</groupId><artifactId>kafka-clients</artifactId><version>4.2.2</version></dependency>
+    <dependency><groupId>org.springframework.kafka</groupId><artifactId>spring-kafka</artifactId><version>4.1.2</version></dependency>'
+
+cat > logback-broker.xml <<'EOF'
+<configuration>
+  <appender name="F" class="ch.qos.logback.core.FileAppender">
+    <file>${lab.log}</file>
+    <encoder><pattern>[%d{HH:mm:ss.SSS}] %-5level %logger - %msg%n</pattern></encoder>
+  </appender>
+  <root level="WARN"><appender-ref ref="F"/></root>
+  <logger name="kafka.authorizer.logger" level="INFO"/>
+</configuration>
+EOF
+cat > logback-client.xml <<'EOF'
+<configuration>
+  <appender name="F" class="ch.qos.logback.core.FileAppender">
+    <file>${lab.log}</file>
+    <encoder><pattern>%d{HH:mm:ss.SSS} %-5level %logger{0} - %msg%n</pattern></encoder>
+  </appender>
+  <root level="WARN"><appender-ref ref="F"/></root>
+  <logger name="org.apache.kafka.clients.producer.internals.TransactionManager" level="INFO"/>
+  <logger name="org.apache.kafka.clients.producer.internals.Sender" level="DEBUG"/>
+</configuration>
+EOF
+sed '/internals.Sender/d' logback-client.xml > logback-client-info.xml
+for l in DEBUG TRACE; do
+  sed "s/\"kafka.authorizer.logger\" level=\"INFO\"/\"kafka.authorizer.logger\" level=\"$l\"/" logback-broker.xml > "logback-broker-$l.xml"
+done
+
+# ---------------------------------------------------------------- Java: authorizer, ACL tool, producer probe
+mkdir -p src/lab classes logs out
+cat > src/lab/FlagAuthorizer.java <<'EOF'
+package lab;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.apache.kafka.common.acl.AclOperation;
+import org.apache.kafka.common.resource.ResourceType;
+import org.apache.kafka.metadata.authorizer.StandardAuthorizer;
+import org.apache.kafka.server.authorizer.AuthorizableRequestContext;
+import org.apache.kafka.server.authorizer.AuthorizationResult;
+
+/** Kafka's StandardAuthorizer, except that while the file named by -Dlab.flag exists, "Write on any topic?" is
+ *  DENIED, as some authorizer plugins answer it: a broker that disagrees with its peers. ACL checks are unchanged. */
+public class FlagAuthorizer extends StandardAuthorizer {
+    private static final Path FLAG = Path.of(System.getProperty("lab.flag", "/nonexistent"));
+
+    @Override
+    public AuthorizationResult authorizeByResourceType(AuthorizableRequestContext ctx, AclOperation op, ResourceType type) {
+        return Files.exists(FLAG) ? AuthorizationResult.DENIED : super.authorizeByResourceType(ctx, op, type);
+    }
+}
+EOF
+cat > src/lab/Acl.java <<'EOF'
+package lab;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.common.acl.AccessControlEntry;
+import org.apache.kafka.common.acl.AclBinding;
+import org.apache.kafka.common.acl.AclBindingFilter;
+import org.apache.kafka.common.acl.AclOperation;
+import org.apache.kafka.common.acl.AclPermissionType;
+import org.apache.kafka.common.resource.PatternType;
+import org.apache.kafka.common.resource.ResourcePattern;
+import org.apache.kafka.common.resource.ResourceType;
+
+/** Admin over a PLAINTEXT listener, where the client is User:ANONYMOUS, a super user.
+ *  Acl BOOTSTRAP wait N | topics N | set ACL... | add ACL... | del ACL...
+ *  ACL = "PERMISSION PRINCIPAL HOST OPERATION TYPE:NAME[:PATTERN]", e.g. "ALLOW User:writer * WRITE TOPIC:library-events" */
+public class Acl {
+    public static void main(String[] a) throws Exception {
+        List<AclBinding> acls = a[1].equals("wait") || a[1].equals("topics") ? List.of()
+                : Arrays.stream(a).skip(2).map(Acl::parse).toList();
+        try (Admin admin = Admin.create(Map.of("bootstrap.servers", a[0], "default.api.timeout.ms", 60000))) {
+            switch (a[1]) {
+                case "wait" -> {
+                    long end = System.currentTimeMillis() + 120_000;
+                    while (!up(admin, Integer.parseInt(a[2]))) {
+                        if (System.currentTimeMillis() > end) throw new IllegalStateException("brokers not up");
+                        Thread.sleep(500);
+                    }
+                }
+                case "topics" -> { // library-events: partition 0 on broker 1, partition 1 on the last broker
+                    int last = Integer.parseInt(a[2]);
+                    admin.createTopics(List.of(new NewTopic("library-events", Map.of(0, List.of(1), 1, List.of(last))),
+                            new NewTopic("key-routing", Map.of(0, List.of(1))))).all().get();
+                }
+                case "set" -> {
+                    admin.deleteAcls(List.of(AclBindingFilter.ANY)).all().get();
+                    if (!acls.isEmpty()) admin.createAcls(acls).all().get();
+                }
+                case "add" -> admin.createAcls(acls).all().get();
+                case "del" -> admin.deleteAcls(acls.stream().map(AclBinding::toFilter).toList()).all().get();
+                default -> throw new IllegalArgumentException(a[1]);
+            }
+        }
+        System.out.println("ACL|" + a[1] + "|" + System.currentTimeMillis());
+    }
+
+    static boolean up(Admin admin, int brokers) {
+        try {
+            return admin.describeCluster().nodes().get().size() >= brokers;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static AclBinding parse(String spec) { // the principal is everything between PERMISSION and HOST: a DN may hold spaces
+        String[] f = spec.trim().split("\\s+");
+        int n = f.length;
+        String[] r = f[n - 1].split(":");
+        return new AclBinding(new ResourcePattern(ResourceType.valueOf(r[0]), r[1],
+                r.length > 2 ? PatternType.valueOf(r[2]) : PatternType.LITERAL),
+                new AccessControlEntry(String.join(" ", Arrays.copyOfRange(f, 1, n - 3)), f[n - 3],
+                        AclOperation.valueOf(f[n - 2]), AclPermissionType.valueOf(f[0])));
+    }
+}
+EOF
+cat > src/lab/Probe.java <<'EOF'
+package lab;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+
+/** One idempotent producer, sending one record every intervalMs to the topic:partition list in sends=.
+ *  spring=true sends through a KafkaTemplate, as events-producer does; resetAt=N calls factory.reset() before send N.
+ *  Prints RESULT|name|send no.|topic:partition|OK, FAILED (the future) or THREW (send() itself)|sent at|done at|detail */
+public class Probe {
+    public static void main(String[] args) throws Exception {
+        Map<String, String> a = new HashMap<>(Map.of("intervalMs", "1000", "deliveryTimeoutMs", "6000",
+                "holdMs", "300", "spring", "false", "resetAt", "0"));
+        for (String s : args) a.put(s.substring(0, s.indexOf('=')), s.substring(s.indexOf('=') + 1));
+        String name = a.get("name");
+        Map<String, Object> cfg = new HashMap<>();
+        cfg.put("bootstrap.servers", a.get("bootstrap"));
+        cfg.put("client.id", name);
+        if (a.containsKey("keystore")) { // mTLS: the certificate in the keystore is the client's identity
+            cfg.put("security.protocol", "SSL");
+            cfg.put("ssl.keystore.type", "PKCS12");
+            cfg.put("ssl.keystore.location", a.get("keystore"));
+            cfg.put("ssl.keystore.password", "lab-secret");
+            cfg.put("ssl.truststore.type", "PKCS12");
+            cfg.put("ssl.truststore.location", a.get("truststore"));
+            cfg.put("ssl.truststore.password", "lab-secret");
+        } else { // SASL/PLAIN as user writer
+            cfg.put("security.protocol", "SASL_PLAINTEXT");
+            cfg.put("sasl.mechanism", "PLAIN");
+            cfg.put("sasl.jaas.config", "org.apache.kafka.common.security.plain.PlainLoginModule required "
+                    + "username=\"writer\" password=\"writer-secret\";");
+        }
+        // events-producer's application.yml
+        cfg.put("enable.idempotence", "true");
+        cfg.put("acks", "all");
+        cfg.put("retries", "10");
+        cfg.put("retry.backoff.ms", "1000");
+        cfg.put("linger.ms", "20");
+        cfg.put("compression.type", "zstd");
+        // shorter than the defaults, to keep the lab fast
+        cfg.put("max.block.ms", "5000");
+        cfg.put("request.timeout.ms", "3000");
+        cfg.put("delivery.timeout.ms", a.get("deliveryTimeoutMs"));
+        cfg.put("key.serializer", StringSerializer.class);
+        cfg.put("value.serializer", StringSerializer.class);
+
+        boolean spring = Boolean.parseBoolean(a.get("spring"));
+        int resetAt = Integer.parseInt(a.get("resetAt"));
+        DefaultKafkaProducerFactory<String, String> factory = spring ? new DefaultKafkaProducerFactory<>(cfg) : null;
+        KafkaTemplate<String, String> template = spring ? new KafkaTemplate<>(factory) : null;
+        KafkaProducer<String, String> producer = spring ? null : new KafkaProducer<>(cfg);
+        String[] sends = a.get("sends").split(",");
+        long interval = Long.parseLong(a.get("intervalMs"));
+        long t0 = System.currentTimeMillis();
+        for (int i = 0; i < sends.length; i++) {
+            long wait = t0 + i * interval - System.currentTimeMillis();
+            if (wait > 0) Thread.sleep(wait);
+            int n = i + 1;
+            if (spring && n == resetAt) {
+                factory.reset();
+                System.out.println("RESET|" + name + "|" + n + "|" + System.currentTimeMillis());
+            }
+            String target = sends[i];
+            String topic = target.substring(0, target.lastIndexOf(':'));
+            int partition = Integer.parseInt(target.substring(target.lastIndexOf(':') + 1));
+            long sentAt = System.currentTimeMillis();
+            try {
+                if (spring) {
+                    template.send(topic, partition, "k" + n, "v" + n).whenComplete((r, ex) -> out(name, n, target,
+                            ex == null ? "OK" : "FAILED", sentAt, ex == null ? "offset " + r.getRecordMetadata().offset() : chain(ex)));
+                } else {
+                    producer.send(new ProducerRecord<>(topic, partition, "k" + n, "v" + n), (md, ex) -> out(name, n, target,
+                            ex == null ? "OK" : "FAILED", sentAt, ex == null ? "offset " + md.offset() : chain(ex)));
+                }
+            } catch (Exception ex) {
+                out(name, n, target, "THREW", sentAt, chain(ex));
+            }
+        }
+        try {
+            if (spring) template.flush(); else producer.flush();
+        } catch (Exception ignored) {
+            // a producer in an error state can refuse to flush; the results are already printed
+        }
+        Thread.sleep(Long.parseLong(a.get("holdMs")));
+        if (spring) factory.destroy(); else producer.close(Duration.ofSeconds(2));
+    }
+
+    static synchronized void out(String name, int n, String target, String status, long sentAt, String detail) {
+        System.out.println("RESULT|" + name + "|" + n + "|" + target + "|" + status + "|" + sentAt + "|"
+                + System.currentTimeMillis() + "|" + detail);
+    }
+
+    static String chain(Throwable t) {
+        StringBuilder sb = new StringBuilder();
+        for (Throwable c = t; c != null; c = c.getCause() == c ? null : c.getCause()) {
+            sb.append(sb.isEmpty() ? "" : " <- ").append(c.getClass().getSimpleName()).append(": ").append(c.getMessage());
+        }
+        return sb.toString();
+    }
+}
+EOF
+"$JAVA" -version > /dev/null 2>&1 || { echo "no java"; exit 1; }
+"$JAVAC" -nowarn -cp "deps/4.2.2/lib/*" -d classes src/lab/*.java || exit 1
+
+# ---------------------------------------------------------------- helpers
+common_props() {
+  printf '%s\n' "sasl.enabled.mechanisms=PLAIN" "listener.name.external.plain.sasl.jaas.config=$JAAS" \
+    "super.users=User:ANONYMOUS;User:admin" "inter.broker.listener.name=INTERNAL" \
+    "offsets.topic.replication.factor=1" "transaction.state.log.replication.factor=1" "transaction.state.log.min.isr=1" \
+    "group.initial.rebalance.delay.ms=0" "auto.create.topics.enable=false"
+}
+start_broker() { # start_broker NAME VERSION DIR [JVM options...]
+  local name=$1 v=$2 dir=$3; shift 3
+  nohup "$JAVA" -Xmx512m "$@" -cp "deps/$v/lib/*:classes" -Dlogback.configurationFile="$LAB/${BROKER_LOGCFG:-logback-broker.xml}" \
+    -Dlab.log="$LAB/$dir/broker.log" kafka.Kafka "$dir/server.properties" > "$dir/stdout.log" 2>&1 &
+  PID[$name]=$!
+}
+stop_broker() { # stop_broker NAME: SIGTERM, then wait up to 60 s
+  local p=${PID[$1]:-}
+  [ -n "$p" ] || return 0
+  kill "$p" 2>/dev/null
+  for _ in $(seq 1 300); do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
+  kill -9 "$p" 2>/dev/null
+  unset "PID[$1]"
+}
+stop_all() {
+  for k in "${!PID[@]}"; do stop_broker "$k"; done
+  command -v docker > /dev/null && docker rm -f lab-cp83 > /dev/null 2>&1
+}
+trap stop_all EXIT
+wait_port() { for _ in $(seq 1 480); do (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0; sleep 0.25; done; echo "port $1 never opened"; exit 1; }
+acl() { # acl COMMAND [ACL...] against $ADMIN
+  "$JAVA" -cp "deps/4.2.2/lib/*:classes" -Dlogback.configurationFile="$LAB/logback-client.xml" -Dlab.log="$LAB/logs/admin.log" \
+    lab.Acl "$ADMIN" "$@" | grep '^ACL|' || { echo "acl $* failed"; exit 1; }
+}
+acl_set() { acl set "$@" > /dev/null; sleep 1; } # sleep: let every broker apply the change
+probe() { # probe NAME key=value...: one producer JVM; results in out/NAME.out, client log in logs/NAME.log
+  local n=$1; shift
+  "$JAVA" -cp "deps/4.2.2/lib/*:classes" -Dlogback.configurationFile="$LAB/${LOGCFG:-logback-client.xml}" \
+    -Dlab.log="$LAB/logs/$n.log" lab.Probe name="$n" "$@" > "out/$n.out" 2>&1
+}
+rep() { local r=""; for ((i = 0; i < $1; i++)); do r+="${r:+,}$2"; done; echo "$r"; } # rep 3 x:0 -> x:0,x:0,x:0
+count() { grep -c -- "$1" "$2" 2>/dev/null || true; }
+denied() { grep -i 'denied operation' || true; } # the authorizer's denial lines (kafka.authorizer.logger), from stdin
+report() { # report ID "what was tested" PROBE-NAME
+  local id=$1 what=$2 n=$3 log=logs/$3.log res=out/$3.out
+  local sends err init nodes refused ids span
+  sends=$(awk -F'|' '/^RESULT/ {c[$5]++} END {for (k in c) printf "%s%d %s", (s++ ? ", " : ""), c[k], k}' "$res")
+  err=$(awk -F'|' '/^RESULT/ && $5 != "OK" {print $8; exit}' "$res")
+  init=$(count 'Sending transactional request InitProducerIdRequestData' "$log")
+  nodes=$(grep -o 'InitProducerIdRequestData(.*) to node [^ ]* (id: -\{0,1\}[0-9]*' "$log" | sed 's/.*(id: //' \
+    | sort -n | uniq -c | awk '{printf "%s%s×%s", (s++ ? " " : ""), $2, $1}')
+  refused=$(count 'Abortable authorization error' "$log")
+  ids=$(grep -o 'ProducerId set to -\{0,1\}[0-9]* with epoch -\{0,1\}[0-9]*' "$log" | awk '{printf "%s%s/%s", (s++ ? " " : ""), $4, $7}')
+  span=$(grep 'Sending transactional request InitProducerIdRequestData' "$log" | awk 'function ms(t, p) {
+    split(t, p, /[:.]/); return ((p[1] * 60 + p[2]) * 60 + p[3]) * 1000 + p[4] } NR == 1 {f = ms($1)} {l = ms($1)}
+    END {if (NR > 1) printf " in %.2f s", (l - f) / 1000}')
+  printf '%-7s %s\n        sends: %s%s\n        InitProducerId: %s sent (node×times: %s)%s, %s refused; producer id/epoch: %s\n' \
+    "$id" "$what" "${sends:-none}" "${err:+; first error: $err}" "$init" "${nodes:--}" "$span" "$refused" "${ids:--}"
+}
+timeline() { # timeline PROBE-NAME ZERO-MS: every send, with its time relative to ZERO-MS
+  grep -E '^(RESULT|RESET)' "out/$1.out" | sort -s -t'|' -k3,3n | awk -F'|' -v z="$2" '
+    /^RESULT/ {printf "        send %2d %-16s %-6s at %+5.1f s  %s\n", $3, $4, $5, ($6 - z) / 1000, substr($8, 1, 110)}
+    /^RESET/ {printf "        factory.reset() before send %d, at %+5.1f s\n", $3, ($4 - z) / 1000}'
+}
+cpu() { local t=0 s; for k in "$@"; do read -r -a s < "/proc/${PID[$k]}/stat"; t=$((t + s[13] + s[14])); done; echo "$t"; }
+
+READ=('ALLOW User:writer * READ TOPIC:library-events' 'ALLOW User:writer * DESCRIBE TOPIC:library-events')
+WRITE=('ALLOW User:writer * WRITE TOPIC:library-events' 'ALLOW User:writer * DESCRIBE TOPIC:library-events')
+IDEMPOTENT='ALLOW User:writer * IDEMPOTENT_WRITE CLUSTER:kafka-cluster'
+THREE=$(rep 3 library-events:0)
+
+# ---------------------------------------------------------------- group 1: Apache Kafka 4.2.2, KRaft, 2 brokers
+kraft() {
+  echo; echo "=== Apache Kafka 4.2.2, KRaft, StandardAuthorizer (as lab.FlagAuthorizer), 2 brokers"
+  for n in 1 2; do
+    mkdir -p "kraft/node$n"
+    {
+      if [ "$n" = 1 ]; then
+        echo "process.roles=broker,controller"
+        echo "listeners=INTERNAL://localhost:49801,EXTERNAL://localhost:49811,CONTROLLER://localhost:49821"
+      else
+        echo "process.roles=broker"
+        echo "listeners=INTERNAL://localhost:49802,EXTERNAL://localhost:49812"
+      fi
+      echo "node.id=$n"
+      echo "controller.quorum.voters=1@localhost:49821"
+      echo "controller.listener.names=CONTROLLER"
+      echo "advertised.listeners=INTERNAL://localhost:4980$n,EXTERNAL://localhost:4981$n"
+      echo "listener.security.protocol.map=INTERNAL:PLAINTEXT,EXTERNAL:SASL_PLAINTEXT,CONTROLLER:PLAINTEXT"
+      echo "authorizer.class.name=lab.FlagAuthorizer"
+      echo "log.dirs=$LAB/kraft/node$n/data"
+      common_props
+    } > "kraft/node$n/server.properties"
+    "$JAVA" -cp "deps/4.2.2/lib/*" -Dlogback.configurationFile="$LAB/logback-broker.xml" -Dlab.log="$LAB/kraft/node$n/format.log" \
+      kafka.tools.StorageTool format -t "$CID" -c "kraft/node$n/server.properties" > /dev/null || exit 1
+    start_broker "kraft$n" 4.2.2 "kraft/node$n" -Dlab.flag="$LAB/kraft/flag$n"
+  done
+  ADMIN=localhost:49801
+  acl wait 2 > /dev/null
+  acl topics 2 > /dev/null
+  local KB=localhost:49811,localhost:49812
+
+  echo; echo "--- K1: which ACLs pass the producer-id check (a new producer, 3 sends to library-events)"
+  k1() { local id=$1 what=$2; shift 2; acl_set "$@"; probe "$id" bootstrap=$KB sends="$THREE" intervalMs=700; report "$id" "$what" "$id"; }
+  k1 K1.1 "Read + Describe (a consumer's credentials)" "${READ[@]}"
+  k1 K1.2 "Write granted to User:Writer; the app logs in as writer" 'ALLOW User:Writer * WRITE TOPIC:library-events' "${WRITE[1]}"
+  k1 K1.3 "Write from host 10.9.9.9 only" 'ALLOW User:writer 10.9.9.9 WRITE TOPIC:library-events' "${WRITE[1]}"
+  k1 K1.4 "Write + Describe, and DENY Write on topic *" "${WRITE[@]}" 'DENY User:writer * WRITE TOPIC:*'
+  k1 K1.5 "no ACL at all"
+  k1 K1.6 "Write + Describe on library-events (literal)" "${WRITE[@]}"
+  k1 K1.7 "Write + Describe on prefix library-" 'ALLOW User:writer * WRITE TOPIC:library-:PREFIXED' 'ALLOW User:writer * DESCRIBE TOPIC:library-:PREFIXED'
+  k1 K1.8 "Write + Describe on topic *" 'ALLOW User:writer * WRITE TOPIC:*' 'ALLOW User:writer * DESCRIBE TOPIC:*'
+  k1 K1.9 "Write + Describe for User:*" 'ALLOW User:* * WRITE TOPIC:library-events' 'ALLOW User:* * DESCRIBE TOPIC:library-events'
+  k1 K1.10 "Write from host 127.0.0.1, the client's own address" 'ALLOW User:writer 127.0.0.1 WRITE TOPIC:library-events' "${WRITE[1]}"
+  k1 K1.11 "Write on key-routing only (+ Describe on library-events)" 'ALLOW User:writer * WRITE TOPIC:key-routing' "${WRITE[1]}"
+  k1 K1.12 "IdempotentWrite on the cluster only (+ Describe)" "$IDEMPOTENT" "${WRITE[1]}"
+  touch kraft/flag1 kraft/flag2
+  k1 K1.13 "Write + Describe; both brokers' authorizer says no to 'Write on any topic?'" "${WRITE[@]}"
+  k1 K1.14 "as K1.13, plus IdempotentWrite on the cluster" "${WRITE[@]}" "$IDEMPOTENT"
+  rm -f kraft/flag1 kraft/flag2
+  echo "        authorizer log, both brokers: $(cat kraft/node*/broker.log | denied | wc -l) denials logged; for InitProducerId: $(cat kraft/node*/broker.log | denied | grep -c InitProducerId)"
+  cat kraft/node*/broker.log | denied | grep 'request = Produce' | head -1 | sed 's/^\[[^]]*\] /        e.g. /' | cut -c1-230
+
+  echo; echo "--- K2: a running producer does not ask again (send every 0.5 s, broker 2 frozen 6 s from +4 s)"
+  acl_set "${WRITE[@]}"
+  probe K2 bootstrap=$KB sends="$(rep 14 library-events:1,library-events:0)" intervalMs=500 deliveryTimeoutMs=5000 &
+  local pp=$!
+  sleep 4; kill -STOP "${PID[kraft2]}"; local z; z=$(date +%s%3N); sleep 6; kill -CONT "${PID[kraft2]}"; wait $pp
+  report K2 "sends to partition 1 (led by broker 2) and 0, broker 2 frozen for 6 s" K2
+
+  echo; echo "--- K3: after a refusal (Read + Describe only; Write granted at +3 s)"
+  for mode in false true; do
+    local id=K3.1; [ "$mode" = true ] && id=K3.2
+    acl_set "${READ[@]}"
+    probe "$id" bootstrap=$KB sends="$(rep 8 library-events:0)" intervalMs=1000 spring=$mode &
+    pp=$!
+    sleep 3; z=$(acl add "${WRITE[0]}" | cut -d'|' -f3); wait $pp
+    report "$id" "Write granted at +3 s (spring=$mode)" "$id"; timeline "$id" "$z"
+  done
+
+  echo; echo "--- K4: the cost of the loop (3 instances, Read + Describe only, 10 s)"
+  acl_set "${READ[@]}"
+  local tck; tck=$(getconf CLK_TCK)
+  local d0 c0 c1 c2 c3; d0=$(cat kraft/node*/broker.log | denied | wc -l)
+  c0=$(cpu kraft1 kraft2); sleep 10; c1=$(cpu kraft1 kraft2)
+  local ps=() t0 t1; t0=$(date +%s%3N)
+  for i in 1 2 3; do LOGCFG=logback-client-info.xml probe "K4.$i" bootstrap=$KB sends="$(rep 10 library-events:0)" intervalMs=1000 & ps+=($!); done
+  wait "${ps[@]}"; t1=$(date +%s%3N); c2=$(cpu kraft1 kraft2)
+  local total=0 bytes
+  for i in 1 2 3; do
+    total=$((total + $(count 'Abortable authorization error' "logs/K4.$i.log")))
+    bytes=$(grep ' INFO ' "logs/K4.$i.log" | wc -c)
+    echo "        instance $i: $(count 'Abortable authorization error' "logs/K4.$i.log") refusals, $((bytes / 1024 / 1024)) MB of INFO lines, $(count ' ERROR ' "logs/K4.$i.log") ERROR lines"
+  done
+  echo "        total: $total refusals in $(( (t1 - t0) / 1000 )) s, $(( total * 1000 / (t1 - t0) )) a second"
+  echo "        broker CPU (both brokers): $(( (c2 - c1) * 1000 / tck )) ms in $(( (t1 - t0) / 1000 )) s; idle: $(( (c1 - c0) * 1000 / tck )) ms in 10 s"
+  echo "        authorizer log lines added: $(( $(cat kraft/node*/broker.log | denied | wc -l) - d0 ))"
+  grep -m2 ' INFO ' logs/K4.1.log | sed 's/^/        /' | cut -c1-220
+  grep -m1 ' ERROR ' logs/K4.1.log | sed 's/^/        /' | cut -c1-220
+
+  echo; echo "--- K5 (case 2a): broker 2 says no to 'Write on any topic?', broker 1 says yes; 12 new producers"
+  acl_set "${WRITE[@]}"
+  touch kraft/flag2
+  for i in $(seq -w 1 12); do probe "K5.$i" bootstrap=$KB sends="$THREE" intervalMs=700; report "K5.$i" "new producer $i" "K5.$i"; done
+  rm -f kraft/flag2
+
+  echo; echo "--- K6 (case 2c): Write deleted for about 3 s; a running producer, and one started in the gap"
+  acl_set "${WRITE[@]}"
+  probe K6.1 bootstrap=$KB sends="$(rep 16 library-events:0)" intervalMs=500 deliveryTimeoutMs=4000 &
+  local pa=$! pb r g
+  sleep 2; r=$(acl del "${WRITE[0]}" | cut -d'|' -f3); sleep 0.3
+  probe K6.2 bootstrap=$KB sends="$(rep 8 library-events:0)" intervalMs=500 deliveryTimeoutMs=4000 &
+  pb=$!
+  sleep 2.5; g=$(acl add "${WRITE[0]}" | cut -d'|' -f3); wait $pa $pb
+  echo "        Write deleted at 0.0 s, created again at +$(awk -v a="$r" -v b="$g" 'BEGIN {printf "%.1f", (b - a) / 1000}') s"
+  report K6.1 "running producer (created before the gap)" K6.1; timeline K6.1 "$r"
+  report K6.2 "new producer (created in the gap)" K6.2; timeline K6.2 "$r"
+
+  stop_broker kraft2; stop_broker kraft1
+}
+
+# ---------------------------------------------------------------- group 3: Confluent cp-kafka 8.3.2 (Docker)
+cp_run() { # cp_run NAME IMAGE EXTERNAL-PORT INTERNAL-PORT [-e ...]: one single-broker cp-kafka container
+  local name=$1 image=$2 ext=$3 int=$4; shift 4
+  docker rm -f "$name" > /dev/null 2>&1
+  docker run -d --name "$name" -p "127.0.0.1:$ext:$ext" -p "127.0.0.1:$int:$int" \
+    -e "KAFKA_LISTENERS=INTERNAL://0.0.0.0:$int,EXTERNAL://0.0.0.0:$ext$([ -n "${CONTROLLER:-}" ] && echo ",CONTROLLER://localhost:$CONTROLLER")" \
+    -e "KAFKA_ADVERTISED_LISTENERS=INTERNAL://localhost:$int,EXTERNAL://localhost:$ext" \
+    -e KAFKA_INTER_BROKER_LISTENER_NAME=INTERNAL -e KAFKA_SASL_ENABLED_MECHANISMS=PLAIN \
+    -e "KAFKA_LISTENER_NAME_EXTERNAL_PLAIN_SASL_JAAS_CONFIG=$JAAS" -e 'KAFKA_SUPER_USERS=User:ANONYMOUS;User:admin' \
+    -e KAFKA_LOG4J_LOGGERS=kafka.authorizer.logger=INFO -e KAFKA_AUTO_CREATE_TOPICS_ENABLE=false \
+    -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 \
+    -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 "$@" "$image" > /dev/null || exit 1
+  ADMIN=localhost:$int
+  acl wait 1 > /dev/null
+  acl topics 1 > /dev/null
+}
+confluent() {
+  command -v docker > /dev/null || { echo "no docker: skipping the Confluent group"; return; }
+  echo; echo "=== Confluent cp-kafka 8.3.2 (community image), KRaft, StandardAuthorizer, 1 broker"
+  CONTROLLER=49631 cp_run lab-cp83 confluentinc/cp-kafka:8.3.2 49611 49621 -e "CLUSTER_ID=$CID" -e KAFKA_NODE_ID=1 \
+    -e KAFKA_PROCESS_ROLES=broker,controller -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:49631 \
+    -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+    -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=INTERNAL:PLAINTEXT,EXTERNAL:SASL_PLAINTEXT,CONTROLLER:PLAINTEXT \
+    -e KAFKA_AUTHORIZER_CLASS_NAME=org.apache.kafka.metadata.authorizer.StandardAuthorizer
+  echo "        $(docker logs lab-cp83 2>&1 | grep -m1 -o 'Kafka version: [^ ]*')"
+  acl_set "${READ[@]}"; probe C1 bootstrap=localhost:49611 sends="$THREE" intervalMs=700
+  report C1 "Read + Describe" C1
+  acl_set "${WRITE[@]}"; probe C2 bootstrap=localhost:49611 sends="$THREE" intervalMs=700
+  report C2 "Write + Describe" C2
+  acl_set "$IDEMPOTENT" "${WRITE[1]}"; probe C3 bootstrap=localhost:49611 sends="$THREE" intervalMs=700
+  report C3 "IdempotentWrite on the cluster only (+ Describe): the Produce is denied, and logged" C3
+  echo "        authorizer log: $(docker logs lab-cp83 2>&1 | denied | grep -c InitProducerId) InitProducerId denials, $(docker logs lab-cp83 2>&1 | denied | grep -c 'request = Produce') Produce denials logged"
+  docker rm -f lab-cp83 > /dev/null
+}
+
+# ---------------------------------------------------------------- group 4: mTLS, the principal from a client certificate
+mtls() {
+  echo; echo "=== Apache Kafka 4.2.2, 1 broker, mTLS (ssl.client.auth=required): the principal comes from the client certificate"
+  local P=lab-secret c=mtls/certs
+  mkdir -p "$c" mtls/node
+  ( cd "$c" || exit 1
+    kt() { "$KEYTOOL" "$@" > /dev/null 2>&1 || { echo "keytool $1 failed"; exit 1; }; }
+    kt -genkeypair -alias ca -dname "CN=lab CA" -ext bc:c -keyalg RSA -validity 30 -keystore ca.p12 -storetype PKCS12 -storepass $P
+    kt -exportcert -alias ca -keystore ca.p12 -storepass $P -rfc -file ca.crt
+    for who in broker kafka-producer; do
+      dn="CN=localhost"; ext=(-ext SAN=dns:localhost)
+      [ $who = kafka-producer ] && dn="CN=events-producer, OU=payments, O=Acme, L=London, C=GB" && ext=()
+      kt -genkeypair -alias $who -dname "$dn" -keyalg RSA -validity 30 -keystore $who.p12 -storetype PKCS12 -storepass $P
+      kt -certreq -alias $who -keystore $who.p12 -storepass $P -file $who.csr
+      kt -gencert -alias ca -keystore ca.p12 -storepass $P -infile $who.csr -outfile $who.crt "${ext[@]}" -validity 30
+      kt -importcert -noprompt -alias ca -file ca.crt -keystore $who.p12 -storepass $P
+      kt -importcert -alias $who -file $who.crt -keystore $who.p12 -storepass $P
+    done
+    kt -importcert -noprompt -alias ca -file ca.crt -keystore truststore.p12 -storetype PKCS12 -storepass $P
+  ) || exit 1
+  echo "        kafka-producer.p12 per keytool -list -v:   $("$KEYTOOL" -list -v -keystore $c/kafka-producer.p12 -storepass $P -alias kafka-producer | grep -m1 '^Owner:')"
+  if command -v openssl > /dev/null; then
+    echo "        per openssl x509 -subject:               $(openssl pkcs12 -in $c/kafka-producer.p12 -passin pass:$P -nokeys -clcerts 2>/dev/null | openssl x509 -noout -subject)"
+    echo "        per openssl x509 -subject -nameopt RFC2253: $(openssl pkcs12 -in $c/kafka-producer.p12 -passin pass:$P -nokeys -clcerts 2>/dev/null | openssl x509 -noout -subject -nameopt RFC2253)"
+  fi
+  {
+    echo "process.roles=broker,controller"
+    echo "node.id=1"
+    echo "controller.quorum.voters=1@localhost:49721"
+    echo "controller.listener.names=CONTROLLER"
+    echo "listeners=INTERNAL://localhost:49701,RAW://localhost:49711,MAPPED://localhost:49712,CONTROLLER://localhost:49721"
+    echo "advertised.listeners=INTERNAL://localhost:49701,RAW://localhost:49711,MAPPED://localhost:49712"
+    echo "listener.security.protocol.map=INTERNAL:PLAINTEXT,RAW:SSL,MAPPED:SSL,CONTROLLER:PLAINTEXT"
+    echo "ssl.client.auth=required"
+    echo "ssl.keystore.type=PKCS12"
+    echo "ssl.keystore.location=$LAB/$c/broker.p12"
+    echo "ssl.keystore.password=$P"
+    echo "ssl.truststore.type=PKCS12"
+    echo "ssl.truststore.location=$LAB/$c/truststore.p12"
+    echo "ssl.truststore.password=$P"
+    echo 'listener.name.mapped.ssl.principal.mapping.rules=RULE:^CN=([^,]+),.*$/$1/,DEFAULT'
+    echo "authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer"
+    echo "log.dirs=$LAB/mtls/node/data"
+    common_props
+  } > mtls/node/server.properties
+  "$JAVA" -cp "deps/4.2.2/lib/*" -Dlogback.configurationFile="$LAB/logback-broker.xml" -Dlab.log="$LAB/mtls/node/format.log" \
+    kafka.tools.StorageTool format -t "$CID" -c mtls/node/server.properties > /dev/null || exit 1
+  BROKER_LOGCFG=logback-broker-DEBUG.xml start_broker mtls 4.2.2 mtls/node
+  ADMIN=localhost:49701
+  acl wait 1 > /dev/null
+  acl topics 1 > /dev/null
+  local DN='CN=events-producer,OU=payments,O=Acme,L=London,C=GB' KT OSSL=""
+  KT=$("$KEYTOOL" -list -v -keystore $c/kafka-producer.p12 -storepass $P -alias kafka-producer | grep -m1 '^Owner:' | sed 's/^Owner: //')
+  command -v openssl > /dev/null && OSSL=$(openssl pkcs12 -in $c/kafka-producer.p12 -passin pass:$P -nokeys -clcerts 2>/dev/null \
+    | openssl x509 -noout -subject | sed 's/^subject= *//')
+  authz() { # authz FROM-LINE: the producer's authorization decisions logged since FROM-LINE, counted
+    tail -n +"$1" mtls/node/broker.log | grep 'kafka.authorizer.logger' | grep -v 'User:ANONYMOUS' \
+      | sed 's/^\[[^]]*\] [A-Z]* *kafka.authorizer.logger - //' | sort | uniq -c | sed 's/^ */        /'
+  }
+  m() { # m ID PORT "what" ACL...: a new producer with kafka-producer.p12, on listener PORT
+    local id=$1 port=$2 what=$3 from; shift 3; acl_set "$@"
+    from=$(( $(wc -l < mtls/node/broker.log) + 1 ))
+    probe "$id" bootstrap=localhost:$port keystore="$LAB/$c/kafka-producer.p12" truststore="$LAB/$c/truststore.p12" sends="$THREE" intervalMs=700
+    report "$id" "$what" "$id"
+    echo "        authorizer log, this producer's requests (count, decision):"
+    authz "$from"
+  }
+  w() { echo "ALLOW User:$1 * WRITE TOPIC:library-events"; } # w PRINCIPAL-NAME
+  d() { echo "ALLOW User:$1 * DESCRIBE TOPIC:library-events"; }
+  echo; echo "--- M: listener RAW has no ssl.principal.mapping.rules; listener MAPPED has RULE:^CN=([^,]+),.*\$/\$1/,DEFAULT"
+  m M1 49711 "RAW; Write + Describe for User:events-producer (the CN alone)" "$(w events-producer)" "$(d events-producer)"
+  m M2 49711 "RAW; Write + Describe for User:$KT (keytool's Owner line)" "$(w "$KT")" "$(d "$KT")"
+  [ -n "$OSSL" ] && m M3 49711 "RAW; Write + Describe for User:$OSSL (openssl's -subject line)" "$(w "$OSSL")" "$(d "$OSSL")"
+  m M4 49711 "RAW; Write + Describe for User:$DN (the RFC 2253 string)" "$(w "$DN")" "$(d "$DN")"
+  m M5 49712 "MAPPED; Write + Describe for User:events-producer" "$(w events-producer)" "$(d events-producer)"
+  m M6 49712 "MAPPED; Read + Describe for User:events-producer (no Write)" \
+    'ALLOW User:events-producer * READ TOPIC:library-events' "$(d events-producer)"
+  m M7 49712 "MAPPED; Write + Describe + IdempotentWrite on the cluster for User:events-producer" \
+    "$(w events-producer)" "$(d events-producer)" 'ALLOW User:events-producer * IDEMPOTENT_WRITE CLUSTER:kafka-cluster'
+  stop_broker mtls # the same broker again, kafka.authorizer.logger at TRACE
+  BROKER_LOGCFG=logback-broker-TRACE.xml start_broker mtls 4.2.2 mtls/node
+  acl wait 1 > /dev/null
+  m M8 49712 "MAPPED; Read + Describe for User:events-producer, as M6; the broker logs kafka.authorizer.logger at TRACE" \
+    'ALLOW User:events-producer * READ TOPIC:library-events' "$(d events-producer)"
+  stop_broker mtls
+}
+
+groups=("$@"); [ ${#groups[@]} -eq 0 ] && groups=(kraft mtls confluent)
+for g in "${groups[@]}"; do "$g"; done
+echo; echo "done; logs in $LAB"
+```
+
+</details>
+
+Results of one run.
+
+Apache Kafka 4.2.2, 2 brokers, SASL user `writer`, ACLs on `library-events`:
+
+| Test | Setup | Result |
+|---|---|---|
+| K1.1 | `Read` + `Describe` | refused 35,584 times in 1.6 s; sends fail with `ClusterAuthorizationException` |
+| K1.2 | `Write` for `User:Writer` | refused; `ClusterAuthorizationException` |
+| K1.3 | `Write` from host `10.9.9.9` only | refused; `ClusterAuthorizationException` |
+| K1.4 | `Write`, plus DENY `Write` on topic `*` | refused; `ClusterAuthorizationException` |
+| K1.5 | no ACL | refused 74,932 times in 2.3 s; sends fail with `TopicAuthorizationException` |
+| K1.6–K1.10 | `Write`: exact name, prefix `library-`, `*`, `User:*`, from `127.0.0.1` | OK |
+| K1.11 | `Write` on `key-routing` only | id issued; sends to `library-events` fail with `TopicAuthorizationException` |
+| K1.12 | `IdempotentWrite` on the cluster only | id issued; sends fail with `TopicAuthorizationException` |
+| K1.13 | `Write`; both brokers say no to "`Write` on any topic?" (Ranger-like) | refused; `ClusterAuthorizationException` |
+| K1.14 | as K1.13, plus `IdempotentWrite` on the cluster | OK |
+| K1 log | broker logs at INFO, all K1 tests | 9 refusals logged, all for `Produce`, none for `InitProducerId` |
+| K2 | `Write`; broker 2 frozen for 6 s | 1 send timed out; the producer kept its id; one `InitProducerId` in total |
+| K3.1 | `Read`; `Write` granted after 3 s; plain producer | 4 sends failed, then every send OK, same producer |
+| K3.2 | as K3.1, Spring `KafkaTemplate` | the same |
+| K4 | `Read`; 3 instances for 10 s | 859,403 refusals (90,046 a second); broker CPU 22.6 s, against 0.36 s idle; 99–109 MB of app log per instance |
+| K5 | broker 2 says no to "`Write` on any topic?"; 12 new producers | 7 OK at once; 4 refused 1 to 6 times, then OK; 1 stuck on broker 2 |
+| K6.1 | `Write` removed for 3.3 s; a running producer | 7 sends failed with `TopicAuthorizationException`; no new `InitProducerId` |
+| K6.2 | the same gap; a producer created in it | 6 sends failed with `ClusterAuthorizationException`; 77,179 refusals; then OK |
+
+mTLS, broker 4.2.2, certificate subject `CN=events-producer, OU=payments, O=Acme, L=London, C=GB`, `Write` + `Describe` unless noted:
+
+| Test | Setup | Result |
+|---|---|---|
+| M1 | no mapping rule; ACL for `User:events-producer` | refused; the log shows the principal `User:CN=events-producer,OU=payments,O=Acme,L=London,C=GB` |
+| M2 | no mapping rule; keytool's form | refused |
+| M3 | no mapping rule; openssl's form | refused |
+| M4 | no mapping rule; `User:CN=events-producer,OU=payments,O=Acme,L=London,C=GB` | OK |
+| M5 | keep-the-CN rule; `User:events-producer` | OK |
+| M6 | keep-the-CN rule; `Read` only | refused 37,103 times; broker log at DEBUG: nothing about it |
+| M7 | keep-the-CN rule; plus `IdempotentWrite` | OK; the log shows `Allowed operation = IDEMPOTENT_WRITE … for request = InitProducerId` |
+| M8 | as M6, broker log at TRACE | 18,593 refusals, each logged twice: `IDEMPOTENT_WRITE` on the cluster, and `WRITE` on topic `hardcode`, the name the any-topic check uses internally |
+
+Confluent `cp-kafka` 8.3.2, 1 broker:
+
+| Test | Setup | Result |
+|---|---|---|
+| C1 | `Read` + `Describe` | refused 2,713 times in 1.6 s (slower through Docker); `ClusterAuthorizationException` |
+| C2 | `Write` + `Describe` | OK |
+| C3 | `IdempotentWrite` only | id issued; sends fail with `TopicAuthorizationException`; the broker logged the `Produce` refusals, none for `InitProducerId` |
 
 <!-- Library classes mentioned above, linked to their source at the versions this project builds with. -->
 
