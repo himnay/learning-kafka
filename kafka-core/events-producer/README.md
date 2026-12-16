@@ -1102,7 +1102,7 @@ The broker checks only when the producer asks. kafka-clients asks:
 - ***when the producer is created.*** Spring creates it at its first send, not at startup. events-producer has two producers: one for library events, and one created at the first key-routing call.
 - ***right after a refusal***, again and again, until a broker says yes.
 
-A running producer does not ask again when a send fails, for example on a timeout or a missing topic `Write`. It keeps its id. So a new chance of this error comes only with a new producer: a deploy, a restart, a scale-out, a crash, the first use of a feature with its own producer, or Spring replacing the producer (`producerFactory.reset()`, `maxAge`).
+A running producer does not ask again when a send fails, for example on a timeout or a missing topic `Write`. It keeps its id. So a new chance of this error comes only with a new producer ([why one appears later](#14-9-why-again)).
 
 ```mermaid
 sequenceDiagram
@@ -1130,6 +1130,40 @@ sequenceDiagram
 ```
 
 Tested ([K2, K6](#14-9-tests)): neither a timed-out send nor 6 sends refused with `TopicAuthorizationException` made a running producer ask again.
+
+<a id="14-9-why-again"></a>
+#### <span style="color:hsl(300,60%,48%)">Why `InitProducerId` is sent again later, when startup already got an id</span>
+
+***Short answer.*** The startup producer did not ask again. A new producer did.
+
+- ***The id belongs to one producer object, not to the app.*** kafka-clients 3.9 asks only when that object has no id: when it is created, and after a refusal.
+- ***Errors do not make it ask.*** A failed send, a timeout, or a broker that no longer knows the id (`UNKNOWN_PRODUCER_ID`) only raises the epoch. kafka-clients 3.9 does that locally, with no request. It asks again only after 32,767 raises. In the lab, 6 refused sends raised the epoch from 0 to 6 and sent no `InitProducerId` ([K6.1](#14-9-tests)).
+- ***So a later `InitProducerId` comes from a new producer.*** The brokers check it again, with that moment's ACLs. If one says no, that is [case 2](#14-9-case-2).
+
+What makes a new producer after startup, in a Spring Boot app:
+
+| What happened | What the app log shows |
+|---|---|
+| The instance restarted: crash, deploy, scale-out, or the platform moved it | the app's startup lines; `cf events <app>` lists restarts and crashes |
+| A feature with its own `KafkaTemplate` sent for the first time | another client id |
+| Spring Kafka closed its producer: `producerFactory.reset()`, a stopped application context, `setMaxAge(…)` passed, or a send failed with `OutOfOrderSequenceException` | `Closing the Kafka producer…`; for the exception also the WARN `Error during some operation; producer removed from cache` |
+| `setProducerPerThread(true)`: a new thread sent | one client id per thread |
+| The app creates its own producers, per request or per batch | `Instantiated an idempotent producer.` again and again |
+
+Spring creates the replacement at the next send. kafka-clients 3.9 logs each producer's life at INFO:
+
+| Line | Means |
+|---|---|
+| `[Producer clientId=…] Instantiated an idempotent producer.` | a new producer; it asks for an id next |
+| `[Producer clientId=…] ProducerId set to … with epoch 0` | it got its id |
+| `[Producer clientId=…] Closing the Kafka producer with timeoutMillis = … ms.` | it was closed |
+
+Each new producer also gets a new client id:
+
+- Spring Kafka 3.3 numbers them: `<client.id>-1`, `-2`, … Without `client.id` it uses `<spring.application.name>-producer-1`, … The lab's Spring producer was `K3.2-1`.
+- Without either, kafka-clients names them `producer-1`, `producer-2`, … per JVM.
+
+So a higher number in `clientId` means a newer producer. [Diagnose step 5](#14-9-diagnose) finds the one behind your lines.
 
 <a id="14-9-after-refusal"></a>
 #### <span style="color:hsl(215,80%,55%)">After a refusal: the retry loop</span>
@@ -1381,7 +1415,7 @@ The log lines prove a refused producer id. Now find what they do not show:
    | random instances; a failing one stays failed until restart | 2a |
    | several instances at once, all recover together | 2c |
 
-5. ***Why did the producer ask at 12:05:24?*** It asks when it is created. `…/PROC/WEB/0` is instance 0 (Cloud Foundry style). Compare with its start time (`cf app <app>`), its restarts (`cf events <app>`), deploys and ACL changes.
+5. ***Why did the producer ask at 12:05:24?*** A new producer was created just before ([why](#14-9-why-again)). On `…/PROC/WEB/0` (instance 0, Cloud Foundry style), find its `Instantiated an idempotent producer.` line and what was logged just before it. Compare with the instance's start time (`cf app <app>`), its restarts (`cf events <app>`), deploys and ACL changes.
 6. ***Which broker?*** In the app, `logging.level.org.apache.kafka.clients.producer.internals.Sender=DEBUG` logs `… InitProducerIdRequestData(…) to node N`. On the brokers, the metric `kafka.network:type=RequestMetrics,name=ErrorsPerSec,request=InitProducerId,error=CLUSTER_AUTHORIZATION_FAILED` counts refusals. For detail, set `kafka.authorizer.logger` to TRACE on a broker for a short time: it logs each refused check with the principal and host ([M8](#14-9-tests)).
 
 <a id="14-9-tests"></a>
@@ -1961,7 +1995,7 @@ Apache Kafka 4.2.2, 2 brokers, SASL user `writer`, ACLs on `library-events`:
 | K3.2 | as K3.1, Spring `KafkaTemplate` | the same |
 | K4 | `Read`; 3 instances for 10 s | 842,063 refusals (87,852 a second); broker CPU 23.1 s, against 0.33 s idle; 96–103 MB of app log per instance |
 | K5 | broker 2 says no to "`Write` on any topic?"; 12 new producers | 6 OK at once; 4 refused 1 to 4 times, then OK; 2 stuck on broker 2 |
-| K6.1 | `Write` removed for 3.2 s; a running producer | 6 sends failed with `TopicAuthorizationException`; no new `InitProducerId` |
+| K6.1 | `Write` removed for 3.2 s; a running producer | 6 sends failed with `TopicAuthorizationException`; no new `InitProducerId`; the epoch went from 0 to 6 |
 | K6.2 | the same gap; a producer created in it | 6 sends failed with `ClusterAuthorizationException`; 81,872 refusals; then OK |
 
 mTLS, broker 4.2.2, certificate subject `CN=events-producer, OU=payments, O=Acme, L=London, C=GB`, `Write` + `Describe` unless noted:
