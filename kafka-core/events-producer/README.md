@@ -28,6 +28,7 @@
     - ❓ [14.9 🔥 Idempotence on, `acks=all`, and sends fail with `ClusterAuthorizationException`. Why, and how do I fix it?](#14-9-cluster-authorization-failed)
     - ❓ [14.10 🔥 Does the producer id (PID) change when the app restarts, or when a producer dies and a new one is created?](#14-10-does-the-pid-change-on-restart)
     - ❓ [14.11 🔥 Sends fail with `TopicAuthorizationException`. Why, and how do I fix it?](#14-11-topic-authorization-failed)
+    - ❓ [14.12 🔥 What does `producerId=-1` mean?](#14-12-producer-id-minus-one)
 
 ---
 
@@ -1135,11 +1136,11 @@ Tested ([K2, K6](#14-9-tests)): neither a timed-out send nor 6 sends refused wit
 <a id="14-9-why-again"></a>
 #### <span style="color:hsl(300,60%,48%)">Why `InitProducerId` is sent again later, when startup already got an id</span>
 
-***Short answer.*** The startup producer did not ask again. A new producer did.
+***Short answer.*** A new producer asked, not the startup one. The only exception is the epoch limit, and the log shows it ([§14.12](#14-12-producer-id-minus-one)).
 
-- ***The id belongs to one producer object, not to the app.*** kafka-clients 3.9 asks only when that object has no id: when it is created, and after a refusal.
-- ***Errors do not make it ask.*** A failed send, a timeout, or a broker that no longer knows the id (`UNKNOWN_PRODUCER_ID`) only raises the epoch. kafka-clients 3.9 does that locally, with no request. It asks again only after 32,767 raises. In the lab, 6 refused sends raised the epoch from 0 to 6 and sent no `InitProducerId` ([K6.1](#14-9-tests)).
-- ***So a later `InitProducerId` comes from a new producer.*** The brokers check it again, with that moment's ACLs. If one says no, that is [case 2](#14-9-case-2).
+- ***The id belongs to one producer object, not to the app.*** kafka-clients 3.9 asks only when that object has no id: when it is created, after a refusal, and at the epoch limit.
+- ***Errors do not make it ask.*** A failed send, a timeout, or a broker that no longer knows the id (`UNKNOWN_PRODUCER_ID`) only raises the epoch. kafka-clients 3.9 does that locally, with no request. It asks again only after 32,767 raises: then it logs `ProducerId set to -1 with epoch -1` and asks for a new id ([§14.12](#14-12-producer-id-minus-one)). In the lab, 6 refused sends raised the epoch from 0 to 6 and sent no `InitProducerId` ([K6.1](#14-9-tests)).
+- ***So a later `InitProducerId` comes from a new producer***, unless `ProducerId set to -1 with epoch -1` was logged just before it. The brokers check it again, with that moment's ACLs. If one says no, that is [case 2](#14-9-case-2).
 
 What makes a new producer after startup, in a Spring Boot app:
 
@@ -1416,8 +1417,8 @@ The log lines prove a refused producer id. Now find what they do not show:
    | random instances; a failing one stays failed until restart | 2a |
    | several instances at once, all recover together | 2c |
 
-5. ***Why did the producer ask at 12:05:24?*** A new producer was created just before ([why](#14-9-why-again)). On `…/PROC/WEB/0` (instance 0, Cloud Foundry style), find its `Instantiated an idempotent producer.` line and what was logged just before it. Compare with the instance's start time (`cf app <app>`), its restarts (`cf events <app>`), deploys and ACL changes.
-6. ***Which broker?*** In the app, `logging.level.org.apache.kafka.clients.producer.internals.Sender=DEBUG` logs `… InitProducerIdRequestData(…) to node N`. On the brokers, the metric `kafka.network:type=RequestMetrics,name=ErrorsPerSec,request=InitProducerId,error=CLUSTER_AUTHORIZATION_FAILED` counts refusals. For detail, set `kafka.authorizer.logger` to TRACE on a broker for a short time: it logs each refused check with the principal and host ([M8](#14-9-tests)).
+5. ***Why did the producer ask at 12:05:24?*** A new producer was created just before ([why](#14-9-why-again)), or the running one reached its epoch limit ([§14.12](#14-12-producer-id-minus-one)). On `…/PROC/WEB/0` (instance 0, Cloud Foundry style), look at the lines just before the refusal. `Instantiated an idempotent producer.` means a new producer: check what was logged just before it. `ProducerId set to -1 with epoch -1` means the epoch limit. Compare with the instance's start time (`cf app <app>`), its restarts (`cf events <app>`), deploys and ACL changes.
+6. ***Which broker?*** In the app, `logging.level.org.apache.kafka.clients.producer.internals.Sender=DEBUG` logs `… InitProducerIdRequestData(…) to node N` (what its `producerId=-1` means: [§14.12](#14-12-producer-id-minus-one)). On the brokers, the metric `kafka.network:type=RequestMetrics,name=ErrorsPerSec,request=InitProducerId,error=CLUSTER_AUTHORIZATION_FAILED` counts refusals. For detail, set `kafka.authorizer.logger` to TRACE on a broker for a short time: it logs each refused check with the principal and host ([M8](#14-9-tests)).
 
 <a id="14-9-tests"></a>
 #### <span style="color:hsl(10,70%,50%)">Tests and results</span>
@@ -2158,6 +2159,89 @@ Tested with the [§14.9 lab](#14-9-tests) (broker 4.2.2, kafka-clients 3.9.2):
 | K1.12 | `Describe`, and `IdempotentWrite` on the cluster | the same |
 | K6.1 | `Write` removed for 3.2 s | 6 sends failed, then OK by themselves; same id; the epoch went from 0 to 6 |
 | broker log | all of the above | one INFO line per refused `Metadata` or `Produce` |
+
+<a id="14-12-producer-id-minus-one"></a>
+### <span style="color:hsl(95,70%,40%)">14.12 🔥 What does `producerId=-1` mean?</span>
+
+***Short answer.*** `-1` means "no producer id". It is Kafka's placeholder (`RecordBatch.NO_PRODUCER_ID`), and the epoch uses `-1` the same way. Real ids start at `0`. On its own, `-1` is not an error.
+
+| Where you see it | What it means |
+|---|---|
+| `InitProducerIdRequestData(… producerId=-1, producerEpoch=-1)`, a kafka-clients DEBUG line | the producer has no id and asks for one |
+| `InitProducerIdResponseData(… errorCode=31, producerId=-1, producerEpoch=-1)`, a kafka-clients TRACE line | the broker refused, so it sent no id |
+| `ProducerId set to -1 with epoch -1`, a kafka-clients INFO line | the producer used up its epochs and dropped its id; it asks for a new one next |
+| `producerId: -1` in `kafka-dump-log` output | the batch was written with idempotence off |
+
+***1. The request.*** kafka-clients 3.9 logs it at DEBUG (`org.apache.kafka.clients.producer.internals.Sender`). The last of K3.1's 94,620 requests, and the answer it got:
+
+```text
+DEBUG Sender - [Producer clientId=K3.1] Sending transactional request InitProducerIdRequestData(transactionalId=null, transactionTimeoutMs=2147483647, producerId=-1, producerEpoch=-1) to node localhost:49811 (id: 1 rack: null) with correlation ID 94624
+INFO  TransactionManager - [Producer clientId=K3.1] ProducerId set to 6 with epoch 0
+```
+
+| Field | Value | Means |
+|---|---|---|
+| `transactionalId` | `null` | an idempotent producer, not a transactional one |
+| `transactionTimeoutMs` | `2147483647` | `Integer.MAX_VALUE`: there is no transaction to time out |
+| `producerId`, `producerEpoch` | `-1`, `-1` | "I have no id: give me a new one" |
+
+- ***It is always `-1`.*** An idempotent producer never asks to keep an old id, so it gets a new one each time ([§14.10](#14-10-does-the-pid-change-on-restart)). Only transactional producers fill in the two fields, when they raise their epoch after an error (KIP-360).
+- ***A refused producer still has no id.*** So every retry in the [§14.9](#14-9-cluster-authorization-failed) loop sends `-1` again. In the lab, all 915,422 requests carried `producerId=-1, producerEpoch=-1`.
+
+***2. The broker's answer.*** An answer with an error carries `-1` too. kafka-clients 3.9 logs the answers only at TRACE (`org.apache.kafka.clients.producer.internals.TransactionManager`):
+
+```text
+TRACE TransactionManager - [Producer clientId=refused] Received transactional response InitProducerIdResponseData(throttleTimeMs=0, errorCode=31, producerId=-1, producerEpoch=-1) for request InitProducerIdRequestData(transactionalId=null, transactionTimeoutMs=2147483647, producerId=-1, producerEpoch=-1)
+```
+
+`errorCode=31` is `CLUSTER_AUTHORIZATION_FAILED`, the [§14.9](#14-9-cluster-authorization-failed) refusal. At INFO it shows as the two lines of §14.9, not as `ProducerId set to -1`. On a new cluster, the first answer was `errorCode=14` (`COORDINATOR_LOAD_IN_PROGRESS`), also with `-1`. The producer asked again and got id `0`.
+
+```mermaid
+sequenceDiagram
+    participant P as Producer (kafka-clients 3.9)
+    box rgba(128,128,128,0.12) Kafka broker
+        participant B as Request handler
+        participant Z as Authorizer (ACLs)
+    end
+    Note over P: new producer, id -1, epoch -1
+    P->>B: InitProducerId, producerId -1, epoch -1
+    B->>Z: IdempotentWrite on the cluster? Write on any topic?
+    Z-->>B: DENIED
+    B-->>P: CLUSTER_AUTHORIZATION_FAILED, producerId -1, epoch -1
+    Note over P: still no id, so it asks again with -1
+    P->>B: InitProducerId, producerId -1, epoch -1
+    B->>Z: the same check
+    Z-->>B: ALLOWED
+    B-->>P: producer id 6, epoch 0
+    Note over P: ProducerId set to 6 with epoch 0
+    P->>B: Produce, producer id 6, epoch 0, sequence 0
+```
+
+***3. `ProducerId set to -1 with epoch -1`.*** kafka-clients 3.9 logs this at INFO in one case only: the epoch limit. Some failed sends raise the epoch by one, for example each send refused at `Produce` ([§14.11](#14-11-topic-authorization-failed)). The epoch is a `short`, so `32767` is the last one. The next raise drops the id instead, and the same producer asks for a new one:
+
+```text
+INFO  TransactionManager - [Producer clientId=limit] ProducerId set to 1 with epoch 32767
+INFO  TransactionManager - [Producer clientId=limit] ProducerId set to -1 with epoch -1
+INFO  TransactionManager - [Producer clientId=limit] ProducerId set to 2 with epoch 0
+```
+
+So this line marks a running producer that asks again. The brokers check that `InitProducerId` like any other, so it can be refused as in §14.9. Without this line, a later `InitProducerId` comes from a new producer ([why](#14-9-why-again)).
+
+***4. In the log segments.*** With `enable.idempotence=false`, kafka-clients 3.9 leaves each batch's producer id, epoch and sequence at `-1`. The broker keeps no producer state for such batches, so it cannot drop a retried duplicate. That is what turning idempotence off gives up. `kafka-dump-log --files <segment>.log` shows the fields. The first batch below came from a producer with idempotence off, the second from an idempotent one:
+
+```text
+baseOffset: 0 lastOffset: 0 count: 1 baseSequence: -1 lastSequence: -1 producerId: -1 producerEpoch: -1 partitionLeaderEpoch: 0 isTransactional: false isControl: false …
+baseOffset: 3 lastOffset: 3 count: 1 baseSequence: 0 lastSequence: 0 producerId: 0 producerEpoch: 0 partitionLeaderEpoch: 0 isTransactional: false isControl: false …
+```
+
+Checked with K3.1 of the [§14.9 lab](#14-9-tests), and on one Apache Kafka 4.2.2 broker (KRaft, `StandardAuthorizer`, SASL/PLAIN) with kafka-clients 3.9.2 producers:
+
+| Check | The principal has | Result |
+|---|---|---|
+| refused | `Describe` on `library-events` only | 1,835 `InitProducerId` requests in 0.3 s; every request and every answer had `producerId=-1`; no `ProducerId set to` line |
+| idempotence off | `Describe` and `Write` on `library-events` | 3 sends OK; their batches have `producerId: -1` |
+| idempotent | the same | first answer `errorCode=14` with `-1`, then id `0`; its 3 batches have `producerId: 0`, sequences 0 to 2 |
+| epoch limit | `Describe` on `library-events`, `Write` only on `key-routing` | 32,772 sends one after another, all refused at `Produce`, in 2.3 s; id `1` with epochs 0 to 32767, then `-1`, then id `2` with epochs 0 to 4 |
 
 <!-- Library classes mentioned above, linked to their source at the versions this project builds with. -->
 
