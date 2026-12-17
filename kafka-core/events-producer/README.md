@@ -27,6 +27,7 @@
     - ❓ [14.8 🔥 Why must `max.in.flight.requests.per.connection` stay ≤ 5 when the producer sends batches?](#14-8-max-in-flight-5)
     - ❓ [14.9 🔥 Idempotence on, `acks=all`, and sends fail with `ClusterAuthorizationException`. Why, and how do I fix it?](#14-9-cluster-authorization-failed)
     - ❓ [14.10 🔥 Does the producer id (PID) change when the app restarts, or when a producer dies and a new one is created?](#14-10-does-the-pid-change-on-restart)
+    - ❓ [14.11 🔥 Sends fail with `TopicAuthorizationException`. Why, and how do I fix it?](#14-11-topic-authorization-failed)
 
 ---
 
@@ -675,7 +676,7 @@ sequenceDiagram
 | `SecurityException: Forbidden com.learnkafka.avro.…` | Avro trusted packages not set ([§12](#12-gotchas)) | set `org.apache.avro.SERIALIZABLE_PACKAGES` |
 | `ProducerFencedException` / `InvalidProducerEpochException` | another producer took the `transactional.id` | close this producer |
 | `ClusterAuthorizationException: Cluster authorization failed.` | the broker refused an idempotent producer's `InitProducerId`: neither `Write` on any topic nor cluster `IdempotentWrite`. Every time if the permission is missing; now and then if brokers, instances or periods differ | grant it; the running producer then recovers by itself ([§14.9](#14-9-cluster-authorization-failed)) |
-| `TopicAuthorizationException: Not authorized to access topics: [...]` | no `Describe` (metadata) or no `Write` on that topic | `kafka-acls --add --allow-principal User:… --operation Write --topic …` |
+| `TopicAuthorizationException: Not authorized to access topics: [...]` | no `Describe` (metadata) or no `Write` on that topic | grant `Describe` and `Write` on the topic, for the exact principal ([§14.11](#14-11-topic-authorization-failed)) |
 | `SaslAuthenticationException` | wrong SCRAM user or password ([kafka-core §11](../README.md#11-security-sasl-scram-over-tls)) | fix `KAFKA_USERNAME` / `KAFKA_PASSWORD` |
 
 - ***Retain and recover failed records*** — a failed send is lost unless the app stored it first. Library events only log the failure (the HTTP response has already gone out); coffee orders store the event in the outbox before anything is sent, which is the systematic version of "save failed records, retry later".
@@ -1405,7 +1406,7 @@ The log lines prove a refused producer id. Now find what they do not show:
 1. ***Did the lines stop?*** In the same instance's log, look after 12:05:24.399 for `[Producer clientId=sample-producer-client] ProducerId set to`.
    - Found soon after: the producer got its id, most likely from another broker ([2a](#14-9-case-2a)). In the lab, such producers lost no sends (K5).
    - Not found, and the two lines go on: the producer is stuck. Every send fails until a broker says yes or the app restarts.
-2. ***What do the sends fail with?*** `ClusterAuthorizationException`: ACLs match the principal for the topic, but it has no `Write` the broker accepts. `TopicAuthorizationException`: no ACL matches the principal at all, so check its exact text.
+2. ***What do the sends fail with?*** `ClusterAuthorizationException`: ACLs match the principal for the topic, but it has no `Write` the broker accepts. `TopicAuthorizationException`: no ACL matches the principal at all, so check its exact text ([§14.11](#14-11-topic-authorization-failed)).
 3. ***Which principal?*** For a certificate: `openssl pkcs12 -in kafka-producer.p12 -nokeys -clcerts | openssl x509 -noout -subject -nameopt RFC2253`, then apply the brokers' `ssl.principal.mapping.rules`. Compare with `kafka-acls … --list --principal <principal>`. Check the certificate of every instance.
 4. ***Which instances, and for how long?***
 
@@ -1989,7 +1990,7 @@ Apache Kafka 4.2.2, 2 brokers, SASL user `writer`, ACLs on `library-events`:
 | K1.12 | `IdempotentWrite` on the cluster only | id issued; sends fail with `TopicAuthorizationException` |
 | K1.13 | `Write`; both brokers say no to "`Write` on any topic?" (`lab.FlagAuthorizer`) | refused; `ClusterAuthorizationException` |
 | K1.14 | as K1.13, plus `IdempotentWrite` on the cluster | OK |
-| K1 log | broker logs at INFO, all K1 tests | 9 refusals logged, all for `Produce`, none for `InitProducerId` |
+| K1 log | broker logs at INFO, all K1 tests | 9 refusals logged: 3 `Describe` for `Metadata` (K1.5), 6 `Write` for `Produce` (K1.11, K1.12); none for `InitProducerId` |
 | K2 | `Write`; broker 2 frozen for 6 s | 1 send timed out; the producer kept its id; one `InitProducerId` in total |
 | K3.1 | `Read`; `Write` granted after 3 s; plain producer | 4 sends failed, then every send OK, same producer |
 | K3.2 | as K3.1, Spring `KafkaTemplate` | the same |
@@ -2052,6 +2053,111 @@ docker exec kafka-core-kafka-1 kafka-transactions --bootstrap-server kafka-1:290
 # 4001        0              -1                      119           …              None
 # 7002        0              -1                      39            …              None
 ```
+
+<a id="14-11-topic-authorization-failed"></a>
+### <span style="color:hsl(330,80%,55%)">14.11 🔥 Sends fail with `TopicAuthorizationException: Not authorized to access topics: [library-events]`. Why, and how do I fix it?</span>
+
+***The error.*** A send fails with:
+
+```text
+org.apache.kafka.common.errors.TopicAuthorizationException: Not authorized to access topics: [library-events]
+```
+
+***Root cause.*** The broker refused the app's principal on the topic itself. It checks the topic against its [ACLs](#14-9-acl) twice for a send:
+
+- ***`Describe`***, when the producer asks for the topic's partitions and leaders (`Metadata`);
+- ***`Write`***, when it sends the records (`Produce`).
+
+Either refusal fails the send with this exception. kafka-clients 3.9 does not retry it.
+
+How it differs from [§14.9](#14-9-cluster-authorization-failed):
+
+| | `TopicAuthorizationException` | `ClusterAuthorizationException` |
+|---|---|---|
+| Refused request | `Metadata` or `Produce` | `InitProducerId` |
+| Missing permission | `Describe` or `Write` on this topic | `Write` on any topic, or `IdempotentWrite` on the cluster |
+| Producer id | kept (also refused when no ACL matches the principal) | not issued; the producer keeps asking |
+| Broker log at INFO | each refusal, with the principal | nothing |
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant P as Producer (kafka-clients 3.9)
+    box rgba(128,128,128,0.12) Kafka broker
+        participant B as Request handler
+        participant Z as Authorizer (ACLs)
+    end
+    App->>P: send(record to library-events)
+    P->>B: Metadata for library-events
+    B->>Z: Describe on topic library-events?
+    alt no ACL matches the principal
+        Z-->>B: DENIED, logged at INFO
+        B-->>P: TOPIC_AUTHORIZATION_FAILED
+        P-->>App: send fails at once with TopicAuthorizationException
+        Note over P: its InitProducerId is refused too, see 14.9
+    else Describe allowed
+        Z-->>B: ALLOWED
+        B-->>P: partitions and leaders
+        Note over P: already has producer id 10
+        P->>B: Produce, producer id 10, epoch 0
+        B->>Z: Write on topic library-events?
+        alt no Write on this topic
+            Z-->>B: DENIED, logged at INFO
+            B-->>P: TOPIC_AUTHORIZATION_FAILED
+            P-->>App: send fails with TopicAuthorizationException, no retry
+            Note over P: keeps id 10, raises the epoch to 1
+        else Write allowed
+            Z-->>B: ALLOWED
+            B-->>P: offset
+            P-->>App: OK
+        end
+    end
+```
+
+It shows up in three ways:
+
+- ***No ACL matches the principal.*** The ACL names another principal (another form of the certificate subject, another case, another host), or there is none. `Describe` is refused, so every send fails at once. The producer id is refused too, so the [§14.9](#14-9-cluster-authorization-failed) lines appear in the same log. Tested: K1.5, M1–M3.
+- ***`Describe`, but no `Write` on this topic.*** For example `Write` only on another topic, or only `IdempotentWrite` on the cluster. The producer gets its id, then every send to this topic is refused. It keeps its id: each failed send only raises the epoch. Tested: K1.11, K1.12.
+- ***`Write` removed for a while.*** An ACL is deleted and created again. A running producer's sends fail during the gap, then work again by themselves, with the same id. A producer created in the gap gets `ClusterAuthorizationException` instead ([§14.9 case 2c](#14-9-case-2c)). Tested: K6.
+
+***Fix.*** Grant `Describe` and `Write` on every topic the app writes to, for the exact principal the broker sees ([the principal from a certificate](#14-9-acl-cert)):
+
+```bash
+kafka-acls --bootstrap-server … --command-config admin.properties --add \
+  --allow-principal User:events-producer --operation Write --operation Describe \
+  --topic library-events --topic key-routing
+```
+
+No restart is needed. In the lab, a running producer sent again as soon as `Write` was back ([K6.1](#14-9-tests)).
+
+***Diagnose.***
+
+1. ***Which check was refused?*** A refused `Describe` shows in the app as a kafka-clients 3.9 WARN:
+
+   ```text
+   WARN  NetworkClient - [Producer clientId=…] The metadata response from the cluster reported a recoverable issue with correlation id 1 : {library-events=TOPIC_AUTHORIZATION_FAILED}
+   ```
+
+   A refused `Write` has no kafka-clients line. With `KafkaTemplate`, Spring Kafka 3.3 logs every failed send at ERROR: `LoggingProducerListener - Exception thrown when sending a message with key='…' and payload='…' to topic library-events …`.
+2. ***Which principal?*** The broker logs every topic refusal at INFO, with the principal it saw:
+
+   ```text
+   INFO  kafka.authorizer.logger - Principal = User:CN=events-producer,OU=payments,O=Acme,L=London,C=GB is Denied operation = DESCRIBE from host = 127.0.0.1 on resource = Topic:LITERAL:library-events for request = Metadata with resourceRefCount = 1 based on rule DefaultDeny
+   INFO  kafka.authorizer.logger - Principal = User:writer is Denied operation = WRITE from host = 127.0.0.1 on resource = Topic:LITERAL:library-events for request = Produce with resourceRefCount = 1 based on rule DefaultDeny
+   ```
+
+   Compare that principal with `kafka-acls … --list --topic library-events`.
+
+Tested with the [§14.9 lab](#14-9-tests) (broker 4.2.2, kafka-clients 3.9.2):
+
+| Test | The principal has | Result |
+|---|---|---|
+| K1.5 | no ACL | `Describe` refused; every send fails; the id is refused too |
+| M1–M3 | an ACL for another form of the certificate subject | the same; the broker log shows the principal it saw |
+| K1.11 | `Describe`, and `Write` only on `key-routing` | id issued; every send to `library-events` refused at `Produce`; the epoch went from 0 to 3 |
+| K1.12 | `Describe`, and `IdempotentWrite` on the cluster | the same |
+| K6.1 | `Write` removed for 3.2 s | 6 sends failed, then OK by themselves; same id; the epoch went from 0 to 6 |
+| broker log | all of the above | one INFO line per refused `Metadata` or `Produce` |
 
 <!-- Library classes mentioned above, linked to their source at the versions this project builds with. -->
 
