@@ -555,6 +555,34 @@ Partition:0  id:99ecf677-…,event-type:CoffeeOrder.PLACED,correlation-id:e2e-ou
 
 The producer-side topics of the learning notes (`learning-messaging-kafka*.md`), each tied to this app. Versions: Kafka clients 4.2.2, Spring Kafka 4.1.2, Spring Boot 4.1.2 (as of 2026).
 
+### <span style="color:hsl(185,80%,50%)">Bootstrap, handshake and metadata: how the client finds the cluster</span>
+
+Before the first `send()`, the client only knows `bootstrap-servers: localhost:9092` — ***any one*** broker of the 3-node cluster. Discovery and the handshake settle once (then again only on a timer or an error), ***before*** anything in the next subsection runs:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant Boot as Bootstrap broker<br/>(any of kafka-1/2/3)
+    participant L as Partition leader
+    C->>Boot: TCP connect + TLS (SASL_SSL, SCRAM-SHA-512)
+    C->>Boot: ApiVersionsRequest
+    Boot-->>C: ApiVersionsResponse (api_keys: min/max version per request type)
+    C->>Boot: MetadataRequest (library-events, key-routing, coffee-orders)
+    Boot-->>C: MetadataResponse (brokers kafka-1/2/3, leader_id per partition, cluster_id)
+    Note over C: picks the leader for the target partition
+    C->>L: ProduceRequest (the actual batch)
+    L-->>C: ProduceResponse (base_offset, error_code)
+```
+
+- ***`ApiVersionsRequest`*** is the first real exchange, sent to whichever of kafka-1/2/3 answered the TCP/TLS handshake — which one doesn't matter yet. `api_keys` in the response is how this app's kafka-clients 3.9.2 (not yet upgraded to 4.2.2 — [§14.9](#14-9-cluster-authorization-failed)) and a Kafka 4.2.2 broker agree on a version for every later request type; `error_code: 0` is `NONE`.
+- ***`MetadataRequest`*** asks, by name, for the topics this producer needs (`library-events`, `key-routing`, the coffee outbox's `coffee-orders`). Its response is what turns `localhost:9092` into something useful:
+  - `brokers` — the real advertised addresses of kafka-1/2/3, not just the one the client happened to connect to ([kafka-core §12.3](../README.md#12-3-why-do-apps-on-the-host-use-localhost-9092-while) explains why that address differs for host clients and containers).
+  - per partition: `leader_id`, `replica_nodes`, `isr_nodes` — with this cluster's RF 3 and `min.insync.replicas=2`, an `acks=all` send only needs 2 of those 3 ISR members to acknowledge.
+- ***After this, the bootstrap broker drops out*** — the Sender thread opens its own connection to each partition's leader and sends every later `ProduceRequest` straight there ([kafka-core §9](../README.md#9-inspecting-the-cluster-and-the-registry): "clients bootstrap from any broker… and talk to each partition's leader directly").
+- ***Metadata goes stale and is refetched*** on `metadata.max.age.ms` (default 5 minutes, not overridden here), and immediately on a `NOT_LEADER_OR_FOLLOWER` or `UNKNOWN_TOPIC_OR_PARTITION` answer from a leader — which is exactly the `TimeoutException: Topic X not present in metadata` row in the errors table below, and why a topic `KafkaAdmin` has just created becomes sendable without restarting the app.
+- ***`ProduceResponse.base_offset`*** is the first offset the leader assigned the batch; it is the same number `SendResult.getRecordMetadata().offset()` returns inside `whenComplete()` ([`LibraryEventProducer`](#5-producers)) and that `KeyRoutingProducer` echoes back to the caller.
+- ***`FetchResponse` and `OffsetCommitResponse`*** are the consumer side of this same bootstrap-then-leader pattern, answered by the partition leader and the group coordinator respectively — see events-consumer-a/-b [§17](../events-consumer-a/README.md#17-consumer-concepts) (*The poll loop and the fetcher*) and [§4](../events-consumer-a/README.md#4-two-consumers-one-group-consumer-a-and-consumer-b) (the group coordinator).
+
 ### <span style="color:hsl(200,80%,58%)">What `send()` does inside the client</span>
 
 ```mermaid
