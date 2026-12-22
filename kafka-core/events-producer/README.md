@@ -1453,7 +1453,7 @@ The log lines prove a refused producer id. Now find what they do not show:
 
 `lab.sh` below reproduces every "tested" above. It starts real Apache Kafka 4.2.2 brokers on this machine, sets ACLs, and runs producers on kafka-clients 3.9.2 (Spring Kafka 3.3.16 for the Spring test) with this app's settings: `enable.idempotence=true`, `acks=all`, `retries=10`, `retry.backoff.ms=1000`, `linger.ms=20`, `zstd`.
 
-- Needs JDK 21+, Maven and free ports 49600–49830.
+- Needs JDK 27, Maven and free ports 49600–49830.
 - Run `bash lab.sh`: about 3 minutes once Maven has the jars. One group only: `bash lab.sh kraft` or `bash lab.sh mtls`.
 - `lab.FlagAuthorizer` is Kafka's authorizer, except that it says no to "`Write` on any topic?" while a flag file exists. It plays a broker that disagrees.
 
@@ -1467,7 +1467,7 @@ Every test with a refused producer id logged your two lines, one pair per refusa
 # Reproduces the tests in events-producer README §14.9: an idempotent producer on kafka-clients 3.9.2 (Spring Kafka 3.3.16)
 # with this app's producer settings, against real Apache Kafka 4.2.2 brokers with ACLs (KRaft; SASL/PLAIN, or mTLS
 # with a client certificate).
-# Needs JDK 21+ (run on 25), Maven, free localhost ports 49600-49830.
+# Needs JDK 27 (output below recorded on 25), Maven, free localhost ports 49600-49830.
 # Run: bash lab.sh [kraft] [mtls]     (no argument: both groups)
 # Work dir: $LAB, a new temp dir by default. Broker and client logs stay there; results go to stdout.
 set -uo pipefail
