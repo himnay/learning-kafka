@@ -1,5 +1,6 @@
 package com.learnkafka.retry;
 
+import io.confluent.kafka.schemaregistry.client.rest.exceptions.RestClientException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -15,6 +16,10 @@ import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer.SingleRecordHeader;
 import org.springframework.transaction.CannotCreateTransactionException;
 
+import javax.net.ssl.SSLException;
+import java.io.InterruptedIOException;
+import java.net.SocketException;
+import java.net.UnknownHostException;
 import java.sql.SQLRecoverableException;
 import java.sql.SQLTransientException;
 import java.util.List;
@@ -38,7 +43,7 @@ public class RetryRouter implements ConsumerAwareRecordRecoverer {
 
     public enum Route { RETRY, DLT }
 
-    /** Failures worth retrying later: the database unreachable or briefly overloaded. */
+    /** Database failures worth retrying later: unreachable or briefly overloaded. */
     private static final List<Class<? extends Throwable>> RECOVERABLE = List.of(
             RecoverableDataAccessException.class,
             TransientDataAccessException.class,          // query timeout, lock contention
@@ -46,6 +51,16 @@ public class RetryRouter implements ConsumerAwareRecordRecoverer {
             CannotCreateTransactionException.class,      // JPA / JDBC transaction could not start
             SQLTransientException.class,                 // incl. Hikari's SQLTransientConnectionException
             SQLRecoverableException.class);
+
+    /**
+     * How an unreachable Schema Registry shows up. Not IOException as a whole: a truncated Avro payload
+     * is an EOFException, and that is a bad record, not an outage.
+     */
+    private static final List<Class<? extends Throwable>> NETWORK_FAILURES = List.of(
+            SocketException.class,                       // incl. ConnectException: connection refused, reset
+            InterruptedIOException.class,                // incl. SocketTimeoutException
+            UnknownHostException.class,
+            SSLException.class);
 
     private final RetryProperties properties;
     private final DeadLetterPublishingRecoverer retryRecoverer;
@@ -95,14 +110,33 @@ public class RetryRouter implements ConsumerAwareRecordRecoverer {
 
     /**
      * True if any exception in the cause chain says "try again later" (listener exceptions arrive
-     * wrapped). A real PostgreSQL outage never surfaces as RecoverableDataAccessException: the JPA
-     * transaction fails to start (CannotCreateTransactionException), a plain JDBC call gets no connection
+     * wrapped): the database or Schema Registry is unavailable. A real PostgreSQL outage never surfaces
+     * as RecoverableDataAccessException: the JPA transaction fails to start
+     * (CannotCreateTransactionException), a plain JDBC call gets no connection
      * (CannotGetJdbcConnectionException, a DataAccessResourceFailureException), and underneath sits
      * Hikari's SQLTransientConnectionException.
      */
     public static boolean isRecoverable(Throwable ex) {
-        for (Throwable t = ex; t != null; t = t.getCause() == t ? null : t.getCause()) {
-            for (Class<? extends Throwable> type : RECOVERABLE) {
+        return causeIsAnyOf(ex, RECOVERABLE) || isRegistryUnreachable(ex);
+    }
+
+    /**
+     * True if a record could not be (de)serialized because Schema Registry could not be reached (network
+     * error, or a 5xx answer): an outage, not a bad record. A consumer that has just started has an
+     * empty schema cache, so without this rule a registry blip would dead-letter every good record.
+     */
+    static boolean isRegistryUnreachable(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            if (t instanceof RestClientException rest && rest.getStatus() >= 500) {
+                return true;
+            }
+        }
+        return causeIsAnyOf(ex, NETWORK_FAILURES);
+    }
+
+    private static boolean causeIsAnyOf(Throwable ex, List<Class<? extends Throwable>> types) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            for (Class<? extends Throwable> type : types) {
                 if (type.isInstance(t)) {
                     return true;
                 }

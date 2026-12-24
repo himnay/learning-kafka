@@ -1,7 +1,6 @@
 package com.learnkafka.producer;
 
 import com.learnkafka.avro.LibraryEventAvro;
-
 import com.learnkafka.domain.LibraryEvent;
 import com.learnkafka.mapper.LibraryEventAvroMapper;
 import lombok.RequiredArgsConstructor;
@@ -35,37 +34,30 @@ public class LibraryEventProducer {
     private final KafkaTemplate<Integer, LibraryEventAvro> kafkaTemplate;
 
     /**
-     * Fire-and-forget send using the default topic (async, CompletableFuture callback).
-     * Strategy Pattern: delegates completion handling to handleSuccess / handleFailure.
+     * Async send to the template's default topic; the result is only logged. No endpoint uses it:
+     * it is here to compare with the two sends below.
      */
     public CompletableFuture<SendResult<Integer, LibraryEventAvro>> sendLibraryEvent(LibraryEvent libraryEvent) {
         var key   = libraryEvent.libraryEventId();
         var value = LibraryEventAvroMapper.toAvro(libraryEvent);
         return kafkaTemplate.sendDefault(key, value)
-                .whenComplete((result, ex) -> {
-                    if (ex != null) handleFailure(key, value, ex);
-                    else            handleSuccess(key, value, result);
-                });
+                .whenComplete((result, ex) -> logOutcome(key, value, result, ex));
     }
 
     /**
-     * Send via explicit ProducerRecord with custom headers (async).
-     * Builder Pattern: ProducerRecord constructed via buildProducerRecord factory method.
+     * Async send of an explicit ProducerRecord, which can carry headers. The REST endpoints use this one.
      */
     public CompletableFuture<SendResult<Integer, LibraryEventAvro>> sendLibraryEventWithHeaders(LibraryEvent libraryEvent) {
         var key            = libraryEvent.libraryEventId();
         var value          = LibraryEventAvroMapper.toAvro(libraryEvent);
-        var producerRecord = buildProducerRecord(key, value, TOPIC);
+        var producerRecord = buildProducerRecord(key, value);
         return kafkaTemplate.send(producerRecord)
-                .whenComplete((result, ex) -> {
-                    if (ex != null) handleFailure(key, value, ex);
-                    else            handleSuccess(key, value, result);
-                });
+                .whenComplete((result, ex) -> logOutcome(key, value, result, ex));
     }
 
     /**
-     * Synchronous send — blocks up to 1 second. Use only for PUT (idempotent update) flows
-     * where the caller needs confirmation before returning a response.
+     * Synchronous send: blocks until the broker acknowledges, for at most 1 second. For callers that must
+     * know the outcome before they answer. No endpoint uses it.
      */
     public SendResult<Integer, LibraryEventAvro> sendLibraryEventSynchronous(LibraryEvent libraryEvent)
             throws ExecutionException, InterruptedException, TimeoutException {
@@ -74,16 +66,17 @@ public class LibraryEventProducer {
         return kafkaTemplate.sendDefault(key, value).get(1, TimeUnit.SECONDS);
     }
 
-    private ProducerRecord<Integer, LibraryEventAvro> buildProducerRecord(Integer key, LibraryEventAvro value, String topic) {
+    private ProducerRecord<Integer, LibraryEventAvro> buildProducerRecord(Integer key, LibraryEventAvro value) {
         List<Header> headers = List.of(new RecordHeader("event-source", "scanner".getBytes(StandardCharsets.UTF_8)));
-        return new ProducerRecord<>(topic, null, key, value, headers);
+        return new ProducerRecord<>(TOPIC, null, key, value, headers);
     }
 
-    private void handleFailure(Integer key, LibraryEventAvro value, Throwable ex) {
-        log.error("Failed to send message [key={}] : {}", key, ex.getMessage(), ex);
-    }
-
-    private void handleSuccess(Integer key, LibraryEventAvro value, SendResult<Integer, LibraryEventAvro> result) {
-        log.info("Sent [key={}, partition={}] value={}", key, result.getRecordMetadata().partition(), value);
+    private static void logOutcome(Integer key, LibraryEventAvro value,
+                                   SendResult<Integer, LibraryEventAvro> result, Throwable ex) {
+        if (ex != null) {
+            log.error("Failed to send message [key={}] : {}", key, ex.getMessage(), ex);
+        } else {
+            log.info("Sent [key={}, partition={}] value={}", key, result.getRecordMetadata().partition(), value);
+        }
     }
 }

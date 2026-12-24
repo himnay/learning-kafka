@@ -57,7 +57,7 @@
 
     <build>
         <plugins>
-            <!-- Avro >= 1.12.1 (ClassSecurityValidator) only (de)serializes SpecificRecord classes from
+            <!-- Avro >= 1.12.2 (ClassSecurityValidator) only (de)serializes SpecificRecord classes from
                  trusted packages. Each app sets this in main(); tests don't run main(), so set it here. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

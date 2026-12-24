@@ -165,7 +165,7 @@ Avro + Schema Registry changes the contract:
 
 1. The **schema** (`.avsc`) is a first-class artifact, checked into version control (`schemas/src/main/avro/*.avsc`) and compiled into generated Java classes by the `avro-maven-plugin`.
 2. When a producer serializes a record with [`KafkaAvroSerializer`][KafkaAvroSerializer], the client registers (or looks up) that exact schema in the Schema Registry and prefixes the Avro bytes with a small header — a magic byte and a 4-byte **schema id** — instead of embedding the schema in every message. That keeps messages small.
-3. Before the registry accepts a *new* version of a schema for a subject (by default `<topic>-value`), it checks it against the previous version(s) under the subject's **compatibility mode**. An incompatible change is rejected at registration time — at deploy time for the producer — rather than discovered later as a consumer failure.
+3. Before the registry accepts a *new* version of a schema for a subject (by default `<topic>-value`), it checks it against the previous version(s) under the subject's **compatibility mode**. An incompatible change is rejected when the producer first sends with it, rather than discovered later as a consumer failure.
 4. On the consumer side, [`KafkaAvroDeserializer`][KafkaAvroDeserializer] reads the schema id from the message, fetches (and caches) the writer schema from the registry, and reconciles it with the consumer's own reader schema using Avro's schema-resolution rules.
 
 The schemas themselves (`LibraryEvent.avsc`, `EventMetadata.avsc`, the coffee records): [events-producer §2–§4](events-producer/README.md#2-the-library-event-libraryeventavsc).
@@ -175,15 +175,15 @@ The schemas themselves (`LibraryEvent.avsc`, `EventMetadata.avsc`, the coffee re
 <a id="5-schema-evolution-and-compatibility-modes"></a>
 ## <span style="color:hsl(335,80%,58%)">5. 🔄 <a name="h-05-schema-evolution-and-compatibility-modes"><img src="images/icons/heading/README/05-schema-evolution-and-compatibility-modes.svg" height="36" align="middle" alt="Schema evolution and compatibility modes"></a></span>
 
-Confluent Schema Registry's default compatibility mode for a new subject is **`BACKWARD`**: a new schema version is accepted only if consumers using the *new* schema can still read data written with the *previous* one. Concretely, new fields must have a `default`, and only fields with defaults may be dropped.
+Confluent Schema Registry's default compatibility mode for a new subject is **`BACKWARD`**: a new schema version is accepted only if consumers using the *new* schema can still read data written with the *previous* one. Concretely, a field you ***add*** needs a `default`, because old records don't have it. A field may be ***removed*** freely: the new schema simply ignores it in old records.
 
-The optional fields in these schemas already follow that rule:
+That is why the fields that could be missing in a record have a default:
 
 | Field            | Schema         | Default | Why it matters |
 |------------------|----------------|---------|----------------|
 | `libraryEventId` | `LibraryEvent` | `null`  | Optional by design; a reader that doesn't find it gets `null` instead of an error |
-| `nickName`       | `CoffeeOrder`  | `""`    | A later version can drop it, and readers still resolve a value |
-| `status`         | `CoffeeOrder`  | `"NEW"` | Same — can be added after the fact without breaking readers that don't know it yet |
+| `nickName`       | `CoffeeOrder`  | `""`    | If a later version drops the field, consumers that still use today's schema read `""` instead of failing |
+| `status`         | `CoffeeOrder`  | `"NEW"` | Same |
 | `country`        | `Address`      | `"USA"` | Same pattern one level down, inside `Store.address` |
 
 The other modes, for contrast. None is configured here; `BACKWARD` applies because the compose file doesn't set `SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL`:
@@ -214,7 +214,7 @@ Offset:2  17  {"libraryEventType":"UPDATE", "book":{"bookId":5001,"bookName":"St
 Offset:4  17  {"libraryEventType":"UPDATE", "book":{"bookId":5001,"bookName":"State v3", ...}}
 ```
 
-  The NEW record (offset 0) is gone. `State v2` is still there because the newer `State v3` sits in the ***active*** segment, which the cleaner never reads — so the latest value is always present, but an older one lingers until the newer one's segment closes. Offsets keep their gaps; they are never renumbered.
+The NEW record (offset 0) is gone. `State v2` is still there because the newer `State v3` sits in the ***active*** segment, which the cleaner never reads — so the latest value is always present, but an older one lingers until the newer one's segment closes. Offsets keep their gaps; they are never renumbered.
 
 ---
 
@@ -274,7 +274,7 @@ mvn spring-boot:run -pl kafka-core/events-consumer-a -Dspring-boot.run.profiles=
 ```
 
 ```bash
-cd kafka-core && mvn -T 4 clean install         # all four modules (162 tests)
+cd kafka-core && mvn -T 4 clean install         # all four modules (169 tests)
 ```
 
 - The repo-root `docker-compose.yml` is this stack plus Prometheus (`9091`) and Grafana (`3001`) — not a second Kafka, so there is nothing to keep apart.

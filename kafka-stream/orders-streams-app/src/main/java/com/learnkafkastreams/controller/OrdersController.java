@@ -18,8 +18,6 @@ import java.util.List;
 
 /**
  * REST API for querying aggregated order counts and revenue from Kafka Streams state stores.
- *
- * GoF Factory Method: ResponseEntity is produced per endpoint as a factory method result.
  */
 @Slf4j
 @RestController

@@ -11,6 +11,7 @@ spring:
     problemdetails:
       enabled: true
   kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}   # any broker of the kafka-core cluster
     # The kafka-core cluster's host listener is SASL_SSL: TLS (truststore holding the dev CA from the
     # kafka-certs compose service) + SCRAM-SHA-512 (user created by kafka-init).
     # Env overrides: KAFKA_USERNAME, KAFKA_PASSWORD, KAFKA_TRUSTSTORE, KAFKA_TRUSTSTORE_PASSWORD.
@@ -23,13 +24,13 @@ spring:
     properties:
       sasl.mechanism: SCRAM-SHA-512
       sasl.jaas.config: org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_USERNAME:orders-streams}" password="${KAFKA_PASSWORD:orders-streams-secret}";
-    # OrdersStreamsConfiguration copies these into its own Kafka Streams configuration
     streams:
-      bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}   # any broker of the kafka-core cluster
+      bootstrap-servers: ${spring.kafka.bootstrap-servers}
       application-id: orders-kafka-streams
       # state-dir: /var/lib/orders-streams                           # RocksDB state (default: <tmp>/kafka-streams)
-# Serdes and exception handlers are set in OrdersStreamsConfiguration: its KafkaStreamsConfiguration
-# bean replaces Boot's, so spring.kafka.properties / spring.kafka.streams.properties never reach Streams.
+# OrdersStreamsConfiguration defines its own KafkaStreamsConfiguration bean, which replaces Boot's. It copies
+# the security, ssl and properties settings above, and sets the serdes and exception handlers itself.
+# Anything under spring.kafka.streams.properties would be ignored.
 
 management:
   endpoints:

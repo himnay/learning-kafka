@@ -52,11 +52,9 @@ public class OutboxCaptureCheck implements InitializingBean {
             log.info("Coffee outbox is captured: wal_level=logical, replication slot {} exists", slot);
             return;
         }
-        String problem = switch (outcome) {
-            case WAL_NOT_LOGICAL -> "PostgreSQL runs with wal_level=" + walLevel + " (Debezium needs logical)";
-            case SLOT_MISSING -> "replication slot " + slot + " does not exist";
-            case OK -> throw new IllegalStateException("unreachable");
-        };
+        String problem = outcome == Outcome.WAL_NOT_LOGICAL
+                ? "PostgreSQL runs with wal_level=" + walLevel + " (Debezium needs logical)"
+                : "replication slot " + slot + " does not exist";
         String consequence = problem + ": coffee orders would be accepted but their events never published."
                 + " Run `docker compose up -d` in kafka-core (it sets wal_level and creates the slot)"
                 + " or set app.coffee.require-outbox-slot=false.";

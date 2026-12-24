@@ -6,7 +6,6 @@ import com.learnkafka.event.EventMetadataMdcInterceptor;
 import com.learnkafka.retry.RetryRouter.Route;
 import com.learnkafka.retry.model.DrainResult;
 import com.learnkafka.service.LibraryEventsService;
-import io.confluent.kafka.schemaregistry.client.rest.exceptions.RestClientException;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -24,7 +23,6 @@ import org.springframework.kafka.support.serializer.SerializationUtils;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -131,21 +129,6 @@ public class RetryTopicDrainer {
         return props;
     }
 
-    /**
-     * True if a record failed to deserialize because Schema Registry could not be reached (network
-     * error, or a 5xx answer): an outage, not a bad record. Each run has a fresh deserializer with an
-     * empty schema cache, so a short registry blip would otherwise dead-letter every waiting record.
-     */
-    static boolean isRegistryUnreachable(Throwable ex) {
-        for (Throwable t = ex; t != null; t = t.getCause() == t ? null : t.getCause()) {
-            if (t instanceof IOException
-                    || t instanceof RestClientException rest && rest.getStatus() >= 500) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private boolean awaitAssignment(Consumer<Object, Object> consumer) {
         long deadline = System.nanoTime() + ASSIGNMENT_WAIT.toNanos();
         while (consumer.assignment().isEmpty() && System.nanoTime() < deadline && !stopping) {
@@ -241,8 +224,8 @@ public class RetryTopicDrainer {
         try {
             DeserializationException notAvro = SerializationUtils.getExceptionFromHeader(
                     record, KafkaUtils.VALUE_DESERIALIZER_EXCEPTION_HEADER, LOG_ACCESSOR);
-            if (notAvro != null && isRegistryUnreachable(notAvro)) {
-                throw new RegistryUnreachableException(notAvro);   // ends the run; nothing committed for it
+            if (notAvro != null && RetryRouter.isRegistryUnreachable(notAvro)) {
+                throw new RegistryUnreachableException(notAvro);   // ends the run and uses up no attempt
             }
             if (notAvro != null) {
                 throw notAvro;   // value is null; the DLT gets the original bytes from the header

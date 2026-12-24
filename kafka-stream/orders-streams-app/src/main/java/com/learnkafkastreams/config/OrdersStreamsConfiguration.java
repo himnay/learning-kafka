@@ -22,12 +22,8 @@ import org.springframework.kafka.streams.RecoveringDeserializationExceptionHandl
 import java.util.HashMap;
 
 /**
- * Kafka Streams configuration.
- *
- * GoF patterns applied:
- *   - Strategy      : pluggable ConsumerRecordRecoverer (log-and-skip vs DLQ)
- *   - Factory Method : @Bean methods produce configured objects consumed by the framework
- *   - Decorator     : StreamsBuilderFactoryBeanConfigurer wraps the factory bean
+ * Kafka Streams configuration: the client settings, what happens to records that cannot be read or
+ * written, what happens when a stream thread dies, and the two input topics.
  */
 @Slf4j
 @Configuration
@@ -71,8 +67,7 @@ public class OrdersStreamsConfiguration {
                 RecoveringDeserializationExceptionHandler.class);
         props.put(RecoveringDeserializationExceptionHandler.RECOVERER,
                 logAndSkipRecoverer);
-        // This bean replaces Boot's streams configuration, so spring.kafka.* properties do not
-        // reach Kafka Streams: every handler has to be registered here.
+        // Called when a result cannot be serialized or sent
         props.put(StreamsConfig.PRODUCTION_EXCEPTION_HANDLER_CLASS_CONFIG,
                 StreamsSerializationExceptionHandler.class);
         return new KafkaStreamsConfiguration(props);

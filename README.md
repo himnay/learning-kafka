@@ -55,19 +55,21 @@ A **topic** is a named, ordered, immutable log of records. Kafka splits a topic 
 
 <p align="center"><sub>Each partition is an append-only log; offsets grow left to right. Diagram: <a href="https://kafka.apache.org/documentation/#intro_concepts_and_terms">Apache Kafka documentation</a>, Apache-2.0.</sub></p>
 
-This repo creates its topics programmatically with Spring Kafka's [`TopicBuilder`][TopicBuilder], rather than relying on broker auto-create, so partition counts are explicit and version-controlled:
+This repo declares its topics, mostly with Spring Kafka's [`TopicBuilder`][TopicBuilder], instead of relying on broker auto-create, so partition counts are explicit and version-controlled:
 
 | Topic                | Partitions     | Declared in                                                                      |
 |----------------------|----------------|----------------------------------------------------------------------------------|
 | `library-events`     | 3              | `kafka-core/events-producer/.../config/AutoCreateConfig.java`                    |
-| `library-events.DLT` | 3              | `kafka-core/events-consumer-a/.../config/LibraryEventsConsumerConfig.java`       |
+| `library-events.retry`, `library-events.DLT`, `library-book-state` (compacted) | 3 | `kafka-core/events-consumer-a/.../config/LibraryEventsConsumerConfig.java` |
+| `key-routing`        | 3              | `kafka-core/events-producer/.../config/AutoCreateConfig.java`                    |
 | `orders`             | 2              | `kafka-stream/orders-streams-app/.../config/OrdersStreamsConfiguration.java`     |
 | `stores`             | 2              | `kafka-stream/orders-streams-app/.../config/OrdersStreamsConfiguration.java`     |
 | `coffee-orders`      | 3              | `kafka-core/docker-compose.yml` (`kafka-init`); written by the Debezium outbox   |
+| `coffee-orders-retry-0/1/2`, `coffee-orders-dlt` | 3 | created by `@RetryableTopic` on `CoffeeOrdersConsumer` |
 
-The **key** a producer assigns to a record determines which partition it lands on (`hash(key) % numPartitions`, by default). `LibraryEventProducer` keys every record by `libraryEventId` (an [`Integer`][Integer]); `OrdersTopology` re-keys the incoming order stream by `locationId` via `.selectKey((key, order) -> order.locationId())` specifically so that all orders for the same store land on the same partition — which is what makes per-store aggregation with a local state store possible (see Part 4).
+The **key** a producer assigns to a record determines which partition it lands on (`hash(key) % numPartitions`, by default). `LibraryEventProducer` keys every record by `libraryEventId` (an [`Integer`][Integer]; a new event has no id yet, so its key is `null` and the client picks the partition); `OrdersTopology` re-keys the incoming order stream by `locationId` via `.selectKey((key, order) -> order.locationId())` specifically so that all orders for the same store land on the same partition — which is what makes per-store aggregation with a local state store possible ([kafka-stream §4](kafka-stream/README.md#4-the-topology-end-to-end)).
 
-With the kafka-core docker compose (3 brokers), the one-shot `kafka-init` container creates `library-events` and `library-events.DLT` first, with ***replication factor 3*** and `min.insync.replicas=2`, so each partition has a leader and two followers spread across the brokers.
+With the kafka-core docker compose (3 brokers), the one-shot `kafka-init` container creates the `library-*`, `key-routing` and `coffee-orders` topics first, with ***replication factor 3*** and `min.insync.replicas=2`, so each partition has a leader and two followers spread across the brokers.
 
 ### <span style="color:hsl(307,80%,58%)">Offsets and consumer position</span>
 
@@ -76,7 +78,7 @@ Kafka does not track "read" vs "unread" the way a queue does. Instead, each **co
 <ul>
 
 - `events-consumer-a` / `-b` commit offsets ***inside a Kafka transaction***: Kafka's own `enable.auto.commit` is off, and the listener container sends each consumed offset with `sendOffsetsToTransaction` after the listener returns, atomically with anything the record caused to be published (state topic, retry topic, DLT). A record that throws rolls the transaction back and is retried or recovered by the `AfterRollbackProcessor`.
-- `LibraryEventsConsumerManualOffset` (active only under the `manual-offset` profile, which switches the default listener off) demonstrates the alternative: [`AcknowledgingMessageListener`][AcknowledgingMessageListener] with `MANUAL_IMMEDIATE` ack mode, where the application explicitly calls `acknowledgment.acknowledge()` after it has finished processing. This is the safer pattern when "processed" and "committed" must not drift apart (e.g., commit only after a DB write succeeds).
+- `LibraryEventsConsumerManualOffset` (active only under the `manual-offset` profile, which switches the default listener off) demonstrates the alternative: [`AcknowledgingMessageListener`][AcknowledgingMessageListener] with `MANUAL_IMMEDIATE` ack mode, where the listener itself decides when a record counts as done, by calling `acknowledgment.acknowledge()`. It is a demo that only logs; [events-consumer §8](kafka-core/events-consumer-a/README.md#8-manual-offset-commits) explains the ack modes.
 
 </ul>
 
@@ -107,21 +109,23 @@ What this codebase guarantees:
 <ul>
 
 - `events-producer` sets `acks: all` (wait for all in-sync replicas) with `enable.idempotence: true` and `retries: 10` — *producer-side* sends are idempotent (no duplicate writes from producer retries) and durable.
-- `events-consumer-a` / `-b` use ***Kafka transactions*** (offset + retry-topic/DLT forward commit atomically) plus an ***idempotent consumer***: the `processed_event` table in PostgreSQL records `(group, topic, partition, offset)` and the base event's `eventId` in the same database transaction as the business write. Delivery is still at-least-once (a crash between the DB commit and the Kafka commit redelivers the record), but the redelivery is skipped, so each record changes the database ***effectively exactly once***. Details: [`kafka-core/README.md`](kafka-core/README.md) §12–§16.
+- `events-consumer-a` / `-b` use ***Kafka transactions*** (offset + retry-topic/DLT forward commit atomically) plus an ***idempotent consumer***: the `processed_event` table in PostgreSQL records `(group, topic, partition, offset)` and the base event's `eventId` in the same database transaction as the business write. Delivery is still at-least-once (a crash between the DB commit and the Kafka commit redelivers the record), but the redelivery is skipped, so each record changes the database ***effectively exactly once***. Details: events-consumer [§5](kafka-core/events-consumer-a/README.md#5-kafka-transactions), [§6](kafka-core/events-consumer-a/README.md#6-idempotent-consumer) and [§9](kafka-core/events-consumer-a/README.md#9-delivery-semantics).
 - Kafka Streams uses `processing.guarantee=at_least_once` by default (not overridden anywhere in `OrdersStreamsConfiguration`), so the count/revenue aggregations can, in rare failure-and-reprocessing scenarios, double-count a record. Enabling exactly-once semantics for the streams app would mean setting `processing.guarantee=exactly_once_v2`, which turns on transactional writes to the state-store changelog topics and the output topics together.
 
 </ul>
 
 ### <span style="color:hsl(359,80%,58%)">Retention, compaction, and the internal topics you don't see</span>
 
-Kafka retains records for a configured time/size window (topic retention), independent of whether they've been consumed — this is what lets Kafka Streams *replay* a topic from the beginning to rebuild a KTable on startup (see Part 4). Internal topics like `__consumer_offsets` and the Kafka Streams changelog topics (e.g. `<application-id>-<store-name>-changelog`) use **log compaction** instead of time-based retention: only the latest value per key is kept forever, because they represent current state, not an event history.
+Kafka retains records for a configured time/size window (topic retention), independent of whether they've been consumed — this is what lets Kafka Streams *replay* a topic from the beginning to rebuild a KTable on startup ([kafka-stream §5](kafka-stream/README.md#5-the-materialized-state-stores)). Internal topics like `__consumer_offsets` and the Kafka Streams changelog topics (e.g. `<application-id>-<store-name>-changelog`) use **log compaction** instead of time-based retention: only the latest value per key is kept forever, because they represent current state, not an event history.
 
 ---
 
 <a id="part-2--component--message-flow-diagrams"></a>
 ## <span style="color:hsl(137,80%,58%)">3. 📨 <a name="h-03-part-2-component-message-flow-diagrams"><img src="images/icons/heading/README/03-part-2-component-message-flow-diagrams.svg" height="36" align="middle" alt="Part 2 — Component &amp; Message-Flow Diagrams"></a></span>
 
-### <span style="color:hsl(274,80%,58%)">2.1 System component diagram</span>
+### <span style="color:hsl(274,80%,58%)">3.1 System component diagram</span>
+
+consumer-b runs the same code as consumer-a, so the arrows for retry, dead letters and schemas are drawn for consumer-a only.
 
 ```mermaid
 flowchart LR
@@ -136,9 +140,9 @@ flowchart LR
         T2 --> ConsumerB
         ConsumerA -. "fetch schema by id" .-> SR
         ConsumerA -->|"non-retryable /\nretries exhausted"| DLT[("library-events.DLT\n3 partitions")]
-        ConsumerA -->|"JPA + processed_event\n(one DB transaction)"| PG[(PostgreSQL + Flyway)]
+        ConsumerA -->|"JPA + processed_event\n(one DB transaction)"| PG
         ConsumerB --> PG
-        ConsumerA -.->|"transient failure\n(e.g. DB down)"| RT[("library-events.retry\nretry-attempt header")]
+        ConsumerA -.->|"DB or Schema Registry\nunavailable"| RT[("library-events.retry\nretry-attempt header")]
         RT -.->|"scheduled drain\n(app.retry.interval)"| ConsumerA
         T1 -->|"own consumer group"| KC["Kafka Connect :8083\nJDBC sink + Debezium outbox"]
         KC -->|"events (replica)"| PG
@@ -156,45 +160,32 @@ flowchart LR
     end
 ```
 
-### <span style="color:hsl(52,80%,50%)">2.2 Sequence diagram — library event publish, consume, and the retry/DLT path</span>
+### <span style="color:hsl(52,80%,50%)">3.2 Sequence diagram — an update that can't succeed</span>
 
-This traces one representative failure scenario end-to-end: a `PUT /v1/libraryevent` update whose `libraryEventId` doesn't exist in the consumer's database, which the consumer code deliberately treats as **non-retryable** and routes straight to the dead-letter topic (`LibraryEventsService.validate()` throws [`IllegalArgumentException`][IllegalArgumentException], which `LibraryEventsConsumerConfig.afterRollbackProcessor()` has registered via `addNotRetryableExceptions(IllegalArgumentException.class)`). The listener runs inside a Kafka transaction, so the failure first rolls that transaction back.
+This follows one event from the HTTP request to the dead-letter topic: a `PUT /v1/libraryevent` for an id that isn't in the consumers' database. Trying again would fail in the same way each time, so the consumer doesn't retry it.
 
 ```mermaid
 sequenceDiagram
     participant Client
-    participant Controller as LibraryEventsController
-    participant Producer as LibraryEventProducer
-    participant Topic as library-events (partition)
-    participant Listener as LibraryEventsConsumer
-    participant Service as LibraryEventsService
-    participant ErrorHandler as DefaultAfterRollbackProcessor
-    participant Recoverer as ConsumerRecordRecoverer
-    participant DLT as library-events.DLT
-
-    Client->>Controller: PUT /v1/libraryevent {libraryEventId: 999, book: {...}}
-    Controller->>Producer: sendLibraryEventWithHeaders(event)
-    Producer->>Topic: ProducerRecord(key=999, value=Avro LibraryEventAvro, header=event-source:scanner)
-    Topic-->>Producer: RecordMetadata (partition, offset)
-    Producer-->>Controller: CompletableFuture of SendResult (async)
-    Controller-->>Client: 200 OK
-
-    Note over Topic,Listener: Consumer group polls the assigned partition
-    Topic->>Listener: ConsumerRecord(key=999, value=LibraryEventAvro)
-    Listener->>Service: processLibraryEvent(consumerRecord)
-    Service->>Service: validate() — libraryEventId 999 not found
-    Service--xErrorHandler: throws IllegalArgumentException → Kafka + DB transactions roll back
-
-    Note over ErrorHandler: IllegalArgumentException is in the\nnot-retryable set — skip FixedBackOff retries
-    ErrorHandler->>Recoverer: accept(record, exception)
-    Recoverer->>Recoverer: cause is not RecoverableDataAccessException
-    Recoverer->>DLT: DeadLetterPublishingRecoverer.accept()\n→ topic "library-events.DLT", same partition\n(in a new Kafka transaction, with the offset commit)
-    DLT-->>Recoverer: ack
-
-    Note over Listener,Topic: Offset for the original record is committed —\nthe consumer moves on#59; the DLT holds the poison message for manual inspection/replay
+    participant P as events-producer
+    participant T as library-events
+    participant C as consumer-a / -b
+    participant D as library-events.DLT
+    Client->>P: PUT /v1/libraryevent, id 999
+    P->>T: Avro record with key 999
+    P-->>Client: 200 OK (doesn't wait for Kafka)
+    T->>C: the record
+    Note over C: id 999 is not in the database:<br/>IllegalArgumentException
+    C->>C: roll back the database and Kafka transactions
+    Note over C: not retryable, so no second attempt
+    C->>D: the same record, plus headers with the error
+    C->>T: commit the offset, in one transaction with the line above
+    Note over T,C: the consumer carries on with the next record
 ```
 
-A second path exists for **recoverable** failures ([`RecoverableDataAccessException`][RecoverableDataAccessException], e.g. a transient DB outage): instead of routing to the DLT, `RetryRouter` forwards the record to `library-events.retry` with a `retry-attempt` header, and the scheduled `RetryTopicDrainer` retries it once it has waited `app.retry.delay` (runs every `app.retry.interval`) until `app.retry.max-attempts`, then dead-letters it. A real outage counts: Spring reports it as `CannotCreateTransactionException`, not `RecoverableDataAccessException`, and the retry rule matches the whole family of transient failures. See [events-consumer §7](kafka-core/events-consumer-a/README.md#7-error-handling-retries-recovery-dead-letter-topic) for the full retry/backoff timeline.
+The caller sees `200 OK` although the update never happens. That is the price of answering before the event is processed; someone has to watch the dead-letter topic.
+
+A failure that ***can*** go away takes another path. When PostgreSQL or Schema Registry is unavailable, `RetryRouter` moves the record to `library-events.retry`, and the scheduled `RetryTopicDrainer` tries it again later. Only after `app.retry.max-attempts` failed attempts does it land on the DLT too. The rules and the timeline: [events-consumer §7](kafka-core/events-consumer-a/README.md#7-error-handling-retries-recovery-dead-letter-topic).
 
 ---
 
@@ -225,18 +216,17 @@ A second path exists for **recoverable** failures ([`RecoverableDataAccessExcept
 | Pattern            | Where                                                                                                                                                            |
 |--------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Factory Method** | [`@Bean`][Bean] methods in `LibraryEventsConsumerConfig`, `AutoCreateConfig`, `OrdersStreamsConfiguration` — Spring's IoC container is the concrete factory      |
-| **Builder**        | `Book`, `LibraryEvent` records use Lombok [`@Builder`][Builder]; [`ProducerRecord`][ProducerRecord] construction in `LibraryEventProducer.buildProducerRecord()` |
+| **Builder**        | `Book`, `LibraryEvent` records use Lombok [`@Builder`][Builder] to set only the fields a call needs |
 
 ### <span style="color:hsl(242,80%,58%)">Structural</span>
 | Pattern       | Where                                                                                                                                                                                              |
 |---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Decorator** | [`StreamsBuilderFactoryBeanConfigurer`][StreamsBuilderFactoryBeanConfigurer] wraps the default [`StreamsBuilderFactoryBean`][StreamsBuilderFactoryBean] to add a custom uncaught exception handler |
+| **Decorator** | `ErrorHandlingDeserializer` wraps `KafkaAvroDeserializer`: same interface, but bytes that can't be read become an exception the listener container can handle instead of a consumer that is stuck |
 
 ### <span style="color:hsl(19,80%,58%)">Behavioural</span>
 | Pattern             | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 |---------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Strategy**        | `RetryRouter` ([`ConsumerRecordRecoverer`][ConsumerRecordRecoverer]) in the `AfterRollbackProcessor` — swappable recovery (retry topic vs DLT). `OrdersStreamsConfiguration` uses a log-and-skip deserialization recoverer whose exception-response strategy (`REPLACE_THREAD` vs `SHUTDOWN_APPLICATION`) is chosen per exception type in `StreamsProcessorCustomErrorHandler`. `OrderStoreService.countStoreName/revenueStoreName` selects the state store per order type.         |
-| **Template Method** | `LibraryEventsService.processLibraryEvent()` defines the algorithm skeleton; `save()` and `validate()` are the concrete steps dispatched by event type via a switch expression. `OrdersTopology.aggregateOrdersCountAndRevenue()` is the reusable skeleton for both GENERAL and RESTAURANT branches.                                                                                                                                                                                |
+| **Strategy**        | One interface, exchangeable implementations: `RetryRouter` ([`ConsumerRecordRecoverer`][ConsumerRecordRecoverer]) decides what happens to a failed record, `KeySubstringPartitioner` (Kafka's `Partitioner`) picks the partition, `OrderTimeStampExtractor` (`TimestampExtractor`) decides which time counts, and `StreamsProcessorCustomErrorHandler` ([`StreamsUncaughtExceptionHandler`][StreamsUncaughtExceptionHandler]) what happens when a stream thread dies |
 | **Observer**        | `LibraryEventsConsumer` annotated with [`@KafkaListener`][KafkaListener] — Spring Kafka registers it as an observer that reacts to each Kafka record                                                                                                                                                                                                                                                                                                                                |
 
 ---
@@ -279,7 +269,7 @@ mvn spring-boot:run -pl kafka-core/events-producer
 mvn spring-boot:run -pl kafka-core/events-consumer-a
 mvn spring-boot:run -pl kafka-core/events-consumer-b
 
-# Terminal 3 — Streams
+# Terminal 4 — Streams
 mvn spring-boot:run -pl kafka-stream/orders-streams-app
 ```
 
@@ -408,11 +398,11 @@ cd kafka-core && mvn test
 | Module | Tests |
 |---|---|
 | `kafka-core/schemas` | 5 — base-event metadata (Java ↔ Avro) |
-| `kafka-core/events-producer` | 55 — incl. the key-substring partitioner and VIP rule, the coffee outbox against a real PostgreSQL (logical decoding) and its startup checks, key routing end to end, explicit partitions, and a compression test (500-event burst, `compression-rate-avg` < 0.5) |
-| `kafka-core/events-consumer-a` / `-b` | 42 each (b on the KIP-848 protocol) — incl. the retry topic, a real database outage and the scheduled drain |
-| `kafka-stream/orders-streams-app` | 21 — topology incl. windows (and their retention) and the stores join, REST layer, Spring/EmbeddedKafka integration, config (zstd producer) |
+| `kafka-core/events-producer` | 56 — incl. the key-substring partitioner and VIP rule, the coffee outbox against a real PostgreSQL (logical decoding) and its startup checks, key routing end to end, explicit partitions, and a compression test (500-event burst, `compression-rate-avg` < 0.5) |
+| `kafka-core/events-consumer-a` / `-b` | 54 each (b on the KIP-848 protocol) — incl. the retry topic, a real database outage and the scheduled drain |
+| `kafka-stream/orders-streams-app` | 25 — topology incl. windows (and their retention) and the stores join, REST layer, Spring/EmbeddedKafka integration, config (zstd producer) |
 
-Most Kafka integration tests use [`@EmbeddedKafka`][EmbeddedKafka] and Confluent's in-memory `mock://` Schema Registry. The kafka-core consumer tests need Docker: they run against a real PostgreSQL via Testcontainers, and `LibraryEventsConsumerContainerTest` also uses a real `cp-kafka:8.3.2` broker ([`ConfluentKafkaContainer`][ConfluentKafkaContainer]).
+Most Kafka integration tests use [`@EmbeddedKafka`][EmbeddedKafka] and Confluent's in-memory `mock://` Schema Registry. The kafka-core producer and consumer tests also need Docker: they run against a real PostgreSQL via Testcontainers, and `LibraryEventsConsumerContainerTest` also uses a real `cp-kafka:8.3.2` broker ([`ConfluentKafkaContainer`][ConfluentKafkaContainer]).
 
 ---
 
@@ -431,7 +421,7 @@ Most Kafka integration tests use [`@EmbeddedKafka`][EmbeddedKafka] and Confluent
 - Kafka producer with async [`CompletableFuture`][CompletableFuture]-based send; idempotent (`acks=all`)
 - Custom headers per record (`event-source: scanner`)
 - [`@ControllerAdvice`][ControllerAdvice] for validation error mapping
-- Deep dive: [`kafka-core/README.md`](kafka-core/README.md)
+- Deep dive: [events-producer README](kafka-core/events-producer/README.md)
 
 </ul>
 
@@ -446,8 +436,8 @@ Most Kafka integration tests use [`@EmbeddedKafka`][EmbeddedKafka] and Confluent
 - Publishes the latest state per id to the compacted topic `library-book-state` inside the Kafka transaction
 - Coffee orders: non-blocking retry topics (`@RetryableTopic` → `coffee-orders-retry-0/1/2` → `coffee-orders-dlt`) and a share group (`coffee-baristas`, KIP-932) on the same topic
 - consumer-b uses the KIP-848 group protocol in the same groups as classic consumer-a; replay API (`/v1/library-events/replay`) seeks owned partitions back
-- `DefaultAfterRollbackProcessor` with [`FixedBackOff`][FixedBackOff] (1 s delay, 2 retries — 3 attempts total); [`IllegalArgumentException`][IllegalArgumentException] and undeserializable records go straight to `library-events.DLT`; transient failures such as the database being down ([`RecoverableDataAccessException`][RecoverableDataAccessException], `CannotCreateTransactionException`, …) go to `library-events.retry`, retried by a scheduled drain job (`app.retry.*`) and dead-lettered after `max-attempts`
-- Deep dive: [`kafka-core/README.md`](kafka-core/README.md)
+- `DefaultAfterRollbackProcessor` with [`FixedBackOff`][FixedBackOff] (1 s delay, 2 retries — 3 attempts total); [`IllegalArgumentException`][IllegalArgumentException] and undeserializable records go straight to `library-events.DLT`; transient failures (the database or Schema Registry being down) go to `library-events.retry`, retried by a scheduled drain job (`app.retry.*`) and dead-lettered after `max-attempts`
+- Deep dive: [events-consumer README](kafka-core/events-consumer-a/README.md)
 
 </ul>
 
@@ -471,31 +461,27 @@ Most Kafka integration tests use [`@EmbeddedKafka`][EmbeddedKafka] and Confluent
 - Avro `.avsc` schema definitions for `LibraryEvent` (generated as `LibraryEventAvro`), `CoffeeOrder`, `OrderLineItem`, `Store`, `Address`, `OrderId`, `CoffeeUpdateEvent`, and the base event `EventMetadata` (generated as `EventMetadataAvro`) that every event embeds as its `metadata` field
 - Hand-written Java for the base event: `BaseEvent` (interface), `EventMetadata` (record, Java ↔ Avro, `of(anyEvent)`), `ReceivedEvent` (consumer-side view of any Avro event)
 - `avro-maven-plugin` generates Java classes into `target/generated-sources/avro` at build time
-- Deep dive (base event, schema evolution, compatibility modes, logical types): [`kafka-core/README.md`](kafka-core/README.md)
+- Deep dive: schema evolution and compatibility modes in [kafka-core §4–§5](kafka-core/README.md#4-why-avro--schema-registry-instead-of-json); the event schemas, the base event and logical types in [events-producer §2–§4](kafka-core/events-producer/README.md#2-the-library-event-libraryeventavsc)
 
 </ul>
 
 <!-- Library classes mentioned above, linked to their source at the versions this project builds with. -->
 
-[AcknowledgingMessageListener]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/listener/AcknowledgingMessageListener.java
-[Bean]: https://github.com/spring-projects/spring-framework/blob/v7.0.9/spring-context/src/main/java/org/springframework/context/annotation/Bean.java
+[AcknowledgingMessageListener]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/listener/AcknowledgingMessageListener.java
+[Bean]: https://github.com/spring-projects/spring-framework/blob/v7.0.10/spring-context/src/main/java/org/springframework/context/annotation/Bean.java
 [Builder]: https://github.com/projectlombok/lombok/blob/v1.18.48/src/core/lombok/Builder.java
 [CompletableFuture]: https://github.com/openjdk/jdk/blob/jdk-27-ga/src/java.base/share/classes/java/util/concurrent/CompletableFuture.java
 [ConfluentKafkaContainer]: https://github.com/testcontainers/testcontainers-java/blob/2.0.5/modules/kafka/src/main/java/org/testcontainers/kafka/ConfluentKafkaContainer.java
-[ConsumerRecordRecoverer]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/listener/ConsumerRecordRecoverer.java
-[ControllerAdvice]: https://github.com/spring-projects/spring-framework/blob/v7.0.9/spring-web/src/main/java/org/springframework/web/bind/annotation/ControllerAdvice.java
-[EmbeddedKafka]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka-test/src/main/java/org/springframework/kafka/test/context/EmbeddedKafka.java
-[EnableKafkaStreams]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/annotation/EnableKafkaStreams.java
-[FixedBackOff]: https://github.com/spring-projects/spring-framework/blob/v7.0.9/spring-core/src/main/java/org/springframework/util/backoff/FixedBackOff.java
+[ConsumerRecordRecoverer]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/listener/ConsumerRecordRecoverer.java
+[ControllerAdvice]: https://github.com/spring-projects/spring-framework/blob/v7.0.10/spring-web/src/main/java/org/springframework/web/bind/annotation/ControllerAdvice.java
+[EmbeddedKafka]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka-test/src/main/java/org/springframework/kafka/test/context/EmbeddedKafka.java
+[EnableKafkaStreams]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/annotation/EnableKafkaStreams.java
+[FixedBackOff]: https://github.com/spring-projects/spring-framework/blob/v7.0.10/spring-core/src/main/java/org/springframework/util/backoff/FixedBackOff.java
 [IllegalArgumentException]: https://github.com/openjdk/jdk/blob/jdk-27-ga/src/java.base/share/classes/java/lang/IllegalArgumentException.java
 [Integer]: https://github.com/openjdk/jdk/blob/jdk-27-ga/src/java.base/share/classes/java/lang/Integer.java
-[KafkaAvroDeserializer]: https://github.com/confluentinc/schema-registry/blob/v8.3.2/avro-serializer/src/main/java/io/confluent/kafka/serializers/KafkaAvroDeserializer.java
-[KafkaAvroSerializer]: https://github.com/confluentinc/schema-registry/blob/v8.3.2/avro-serializer/src/main/java/io/confluent/kafka/serializers/KafkaAvroSerializer.java
-[KafkaListener]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/annotation/KafkaListener.java
-[ProducerRecord]: https://github.com/apache/kafka/blob/4.2.1/clients/src/main/java/org/apache/kafka/clients/producer/ProducerRecord.java
-[RecoverableDataAccessException]: https://github.com/spring-projects/spring-framework/blob/v7.0.9/spring-tx/src/main/java/org/springframework/dao/RecoverableDataAccessException.java
-[RecoveringDeserializationExceptionHandler]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/streams/RecoveringDeserializationExceptionHandler.java
-[StreamsBuilderFactoryBean]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/config/StreamsBuilderFactoryBean.java
-[StreamsBuilderFactoryBeanConfigurer]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/config/StreamsBuilderFactoryBeanConfigurer.java
-[StreamsUncaughtExceptionHandler]: https://github.com/apache/kafka/blob/4.2.1/streams/src/main/java/org/apache/kafka/streams/errors/StreamsUncaughtExceptionHandler.java
-[TopicBuilder]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/config/TopicBuilder.java
+[KafkaAvroDeserializer]: https://github.com/confluentinc/schema-registry/blob/v8.4.1/avro-serializer/src/main/java/io/confluent/kafka/serializers/KafkaAvroDeserializer.java
+[KafkaAvroSerializer]: https://github.com/confluentinc/schema-registry/blob/v8.4.1/avro-serializer/src/main/java/io/confluent/kafka/serializers/KafkaAvroSerializer.java
+[KafkaListener]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/annotation/KafkaListener.java
+[RecoveringDeserializationExceptionHandler]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/streams/RecoveringDeserializationExceptionHandler.java
+[StreamsUncaughtExceptionHandler]: https://github.com/apache/kafka/blob/4.2.2/streams/src/main/java/org/apache/kafka/streams/errors/StreamsUncaughtExceptionHandler.java
+[TopicBuilder]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/config/TopicBuilder.java

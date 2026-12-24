@@ -1,7 +1,6 @@
 package com.learnkafka.service;
 
 import com.learnkafka.avro.LibraryEventAvro;
-
 import com.learnkafka.entity.LibraryEvent;
 import com.learnkafka.entity.LibraryEventType;
 import com.learnkafka.event.ReceivedEvent;
@@ -17,8 +16,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * GoF Template Method: processLibraryEvent() defines the algorithm skeleton;
- * concrete steps (save, validate) are dispatch-selected by event type.
+ * Applies a library event to the database once: skip it if it was applied before, validate it by
+ * type (NEW or UPDATE), save it, and publish the new state.
  */
 @Slf4j
 @Service
@@ -59,7 +58,7 @@ public class LibraryEventsService {
 
         switch (libraryEvent.getLibraryEventType()) {
             case NEW    -> { validateNew(libraryEvent); save(libraryEvent); }
-            case UPDATE -> { validate(libraryEvent); save(libraryEvent); }
+            case UPDATE -> { validateUpdate(libraryEvent); save(libraryEvent); }
             default     -> log.warn("Unsupported LibraryEventType: {}", libraryEvent.getLibraryEventType());
         }
     }
@@ -75,7 +74,8 @@ public class LibraryEventsService {
         }
     }
 
-    private void validate(LibraryEvent libraryEvent) {
+    /** An UPDATE needs the id of a saved event. Not retryable either. */
+    private void validateUpdate(LibraryEvent libraryEvent) {
         if (libraryEvent.getLibraryEventId() == null) {
             throw new IllegalArgumentException("Library Event Id is missing");
         }

@@ -39,7 +39,7 @@ public class LibraryEventsController {
     @PostMapping("/libraryevent")
     @Operation(summary = "Publish a new library event",
             responses = {
-                    @ApiResponse(responseCode = "201", description = "Event published"),
+                    @ApiResponse(responseCode = "201", description = "Event accepted and handed to the producer (the send is asynchronous)"),
                     @ApiResponse(responseCode = "400", description = "Validation error, or libraryEventId was sent")
             })
     public ResponseEntity<LibraryEvent> postLibraryEvent(
@@ -50,12 +50,11 @@ public class LibraryEventsController {
         }
         var event = LibraryEvent.builder()
                 .metadata(eventMetadataFactory.newEvent(LibraryEvent.TYPE_PREFIX + LibraryEventType.NEW, correlationId))
-                .libraryEventId(libraryEvent.libraryEventId())
-                .libraryEventType(LibraryEventType.NEW)
+                .libraryEventType(LibraryEventType.NEW)   // no id: the consumers' database assigns it
                 .book(libraryEvent.book())
                 .build();
         libraryEventProducer.sendLibraryEventWithHeaders(event);
-        log.info("Library event sent : {}", event);
+        log.info("Library event handed to the producer : {}", event);
         return ResponseEntity.status(HttpStatus.CREATED).body(event);
     }
 
@@ -63,7 +62,7 @@ public class LibraryEventsController {
     @PutMapping("/libraryevent")
     @Operation(summary = "Update an existing library event",
             responses = {
-                    @ApiResponse(responseCode = "200", description = "Event updated"),
+                    @ApiResponse(responseCode = "200", description = "Update accepted and handed to the producer (the send is asynchronous)"),
                     @ApiResponse(responseCode = "400", description = "Missing libraryEventId or validation error")
             })
     public ResponseEntity<LibraryEvent> putLibraryEvent(
@@ -79,7 +78,7 @@ public class LibraryEventsController {
                 .book(libraryEvent.book())
                 .build();
         libraryEventProducer.sendLibraryEventWithHeaders(event);
-        log.info("Library event updated : {}", event);
+        log.info("Library event update handed to the producer : {}", event);
         return ResponseEntity.ok(event);
     }
 }

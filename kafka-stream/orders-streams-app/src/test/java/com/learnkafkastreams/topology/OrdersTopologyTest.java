@@ -194,6 +194,36 @@ class OrdersTopologyTest {
         assertEquals(new BigDecimal("27.00"), row.totalRevenue().runningRevenue());
         assertEquals("City1", row.store().address().city());
         assertThat(joined.get("store_4567")).isNull();   // inner join: no store record → no row
+        // a renamed store would start empty in an app that is already running
+        assertThat(topologyTestDriver.getAllStateStores()).containsKey("stores-STATE-STORE-0000000002");
+    }
+
+    @Test
+    @DisplayName("Unusable orders (null, no amount, no store, no type) are skipped and the next order is still counted")
+    void unusableOrders_skipped() {
+        var items = List.of(new OrderLineItem("Bananas", 1, new BigDecimal("5.00")));
+        var time = LocalDateTime.parse("2026-02-16T11:27:00");
+        ordersInputTopic.pipeInput("1", new Order(1, "store_1234", new BigDecimal("5.00"), OrderType.GENERAL, items, time));
+        ordersInputTopic.pipeInput("2", null);
+        ordersInputTopic.pipeInput("3", new Order(3, "store_1234", null, OrderType.GENERAL, items, time));
+        ordersInputTopic.pipeInput("4", new Order(4, null, new BigDecimal("5.00"), OrderType.GENERAL, items, time));
+        ordersInputTopic.pipeInput("5", new Order(5, "store_1234", new BigDecimal("5.00"), null, items, time));
+        ordersInputTopic.pipeInput("6", new Order(6, "store_1234", new BigDecimal("5.00"), OrderType.GENERAL, items, time));
+
+        assertEquals(2L, topologyTestDriver.<String, Long>getKeyValueStore(GENERAL_ORDERS_COUNT).get("store_1234"));
+    }
+
+    @Test
+    @DisplayName("An order without orderedDateTime counts even as the first record: it falls back to the Kafka timestamp")
+    void firstOrderWithoutTime_usesRecordTimestamp() {
+        var items = List.of(new OrderLineItem("Bananas", 1, new BigDecimal("5.00")));
+        var kafkaTime = LocalDateTime.parse("2026-02-16T11:27:05");
+        ordersInputTopic.pipeInput("1",
+                new Order(1, "store_1234", new BigDecimal("5.00"), OrderType.GENERAL, items, null), utc(kafkaTime));
+
+        assertEquals(1L, topologyTestDriver.<String, Long>getKeyValueStore(GENERAL_ORDERS_COUNT).get("store_1234"));
+        assertEquals(1L, topologyTestDriver.<String, Long>getWindowStore(GENERAL_ORDERS_COUNT_WINDOWS)
+                .fetch("store_1234", utc(kafkaTime.minusSeconds(5)).toEpochMilli()));
     }
 
     private static Instant utc(LocalDateTime time) {

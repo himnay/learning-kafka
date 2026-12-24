@@ -70,8 +70,6 @@ mvn spring-boot:run -pl kafka-core/events-consumer-a -Dspring-boot.run.profiles=
 
 ### <span style="color:hsl(54,80%,50%)">`LibraryEventsConsumer` → `LibraryEventsService` (events-consumer-a / -b)</span>
 
-`events-consumer-a` and `events-consumer-b` contain the same code. Only the app name, port and client id differ ([§4](#4-two-consumers-one-group-consumer-a-and-consumer-b)).
-
 ```java
 @KafkaListener(topics = {"library-events"}, groupId = "${spring.kafka.consumer.group-id}",
         properties = "specific.avro.value.type=com.learnkafka.avro.LibraryEventAvro")
@@ -93,16 +91,16 @@ spring.kafka.consumer:
 - ***`specific.avro.reader: true`*** makes the deserializer return the typed generated class instead of a reflection-only [`GenericRecord`][GenericRecord].
 - ***`specific.avro.value.type`*** (set per listener) pins the reader class. Without it the deserializer picks the class from the ***writer's*** schema name, so records written as `LibraryEvent` (schema v1) would fail with `Could not find class com.learnkafka.avro.LibraryEvent`. It's per listener because the same apps also read `CoffeeOrder`.
 
-`processLibraryEvent()` is the Template Method. It runs in ***one database transaction*** ([`@Transactional("transactionManager")`][Transactional], the JPA transaction manager):
+`processLibraryEvent()` does the work, in ***one database transaction*** ([`@Transactional("transactionManager")`][Transactional], the JPA transaction manager):
 
 1. ***Idempotency check*** — insert `(group, topic, partition, offset)` into `processed_event`. If the row already exists, the record was applied before: log and return ([§6](#6-idempotent-consumer)).
 2. ***Map*** the Avro record to the JPA entity (`LibraryEventEntityMapper`), seen through the base-event view `ReceivedEvent.of(value)` for logging ([§3](#3-base-event-on-the-consumer-side)).
 3. ***Dispatch by `libraryEventType`*** (a `NEW` that carries an id is rejected — the database assigns ids):
     - **`NEW`** → `save()` — persists `LibraryEvent` + cascaded `Book` via `LibraryEventsRepository` (Spring Data JPA → PostgreSQL).
-    - **`UPDATE`** → `validate()` then `save()`. `validate()` is where the deliberately non-retryable failure lives:
+    - **`UPDATE`** → `validateUpdate()`, then `save()`. The validation is where a failure happens that no retry can fix:
 
 ```java
-private void validate(LibraryEvent libraryEvent) {
+private void validateUpdate(LibraryEvent libraryEvent) {
     if (libraryEvent.getLibraryEventId() == null) {
         throw new IllegalArgumentException("Library Event Id is missing");
     }
@@ -129,30 +127,21 @@ public void onMessage(ConsumerRecord<String, CoffeeOrder> record) { ... }
 
 ### <span style="color:hsl(270,80%,58%)">Message flow with Schema Registry</span>
 
+The record doesn't carry its schema, only the schema's id. Both sides ask Schema Registry once per schema and remember the answer:
+
 ```mermaid
 sequenceDiagram
-    participant Client
-    participant Producer as LibraryEventProducer
-    participant AvroSer as KafkaAvroSerializer
-    participant SR as Schema Registry :8085
-    participant Topic as library-events
-    participant AvroDeser as KafkaAvroDeserializer
-    participant Consumer as consumer-a / consumer-b
-
-    Client->>Producer: POST /v1/libraryevent (JSON)
-    Producer->>Producer: validate, map domain → Avro LibraryEvent
-    Producer->>AvroSer: send(key=libraryEventId, value=LibraryEvent)
-    AvroSer->>SR: register/lookup schema for subject "library-events-value"
-    SR-->>AvroSer: schema id (registered once, cached after)
-    AvroSer->>Topic: [magic byte][schema id][Avro binary payload]
-    Producer-->>Client: 201 Created
-
-    Topic->>AvroDeser: ConsumerRecord bytes
-    AvroDeser->>SR: fetch schema by id (cached after first lookup)
-    SR-->>AvroDeser: writer schema
-    AvroDeser->>AvroDeser: resolve writer schema against reader schema
-    AvroDeser->>Consumer: ConsumerRecord<Integer, LibraryEvent>
-    Consumer->>Consumer: dedupe, map to entity, save (DB tx), commit offset (Kafka tx)
+    participant P as events-producer
+    participant SR as Schema Registry
+    participant T as library-events
+    participant C as consumer-a / -b
+    P->>SR: first send only: register this schema
+    SR-->>P: schema id
+    P->>T: record = magic byte + schema id + Avro bytes
+    T->>C: the same bytes
+    C->>SR: first time only: which schema has this id?
+    SR-->>C: the schema it was written with
+    Note over C: decodes the bytes into a LibraryEventAvro,<br/>then calls the listener
 ```
 
 The coffee flow differs on the producer side: `CoffeeOrderService` serializes the `CoffeeOrder` (subject `coffee-orders-value`) into the outbox row and Debezium publishes those bytes ([events-producer §8](../events-producer/README.md#8-transactional-outbox-for-coffee-orders-debezium)); `CoffeeOrdersConsumer` then reads them like any Avro record (without the database and transaction steps).
@@ -201,7 +190,7 @@ Real consumer log, one record, three lines — all tagged with the same event:
 - ***Same `group-id` = one logical consumer.*** Kafka gives each partition to exactly one member of the group, so the two apps never process the same partition at the same time.
 - ***Different `group-id`s*** would do the opposite: each app would get *every* record (pub/sub instead of load sharing).
 - ***Concurrency is 1 per app*** on purpose. With 3 threads each there would be 6 members for 3 partitions, and the assignor could give all 3 to one app and leave the other idle.
-- ***Who assigns the partitions?*** With the classic protocol the group leader's client computes the assignment; with KIP-848 the broker does. Either way the ***group coordinator***, a responsibility of one ordinary broker (the leader of the group's `__consumer_offsets` partition). It is not a separate broker type. On the client side, each app's `ConsumerCoordinator` sends heartbeats and join requests to it.
+- ***Who assigns the partitions?*** With the classic protocol the group leader's client computes the assignment; with KIP-848 the broker does. Either way the ***group coordinator*** keeps track of the members. That is a role of one ordinary broker (the leader of the group's `__consumer_offsets` partition), not a separate kind of broker. On the client side, each app's `ConsumerCoordinator` sends heartbeats and join requests to it.
 - ***Transaction ids must be unique per running instance***, which is why the prefix uses the app name.
 
 Real run — 6 NEW events (null key, so all on P0), then 6 keyed UPDATE events (spread by key):
@@ -329,14 +318,15 @@ processor.addNotRetryableExceptions(IllegalArgumentException.class, DataIntegrit
 - ***Why a NEW must not carry an id*** — Spring Data would `merge()` it as an existing row, and Hibernate 6.6+ rejects merging an entity whose generated id isn't in the table (`ObjectOptimisticLockingFailureException`) — on every retry. The producer answers `400` for such a POST, and the consumer rejects it too (other producers may not).
 - ***Recovery looks through the whole cause chain*** for a transient failure, since the listener's exception arrives wrapped (`RetryRouter.isRecoverable`). A real PostgreSQL outage never surfaces as `RecoverableDataAccessException`: the JPA transaction fails to start (`CannotCreateTransactionException`) with Hikari's `SQLTransientConnectionException` underneath. The consumers set Hikari's `connection-timeout` to 5 s, so an outage reaches the retry topic within seconds instead of stalling the listener.
 - ***`commitRecovered = true`*** — once the recoverer has handled a record, its send (retry topic / DLT) and the record's offset commit in ***one new Kafka transaction***, so the record is never processed again.
-- ***`DeserializationException` is never retried*** (Spring Kafka's default) — bad bytes stay bad.
+- ***`DeserializationException` is never retried in place*** (Spring Kafka's default), because bad bytes stay bad. It can have another cause, though: the bytes are fine, but Schema Registry didn't answer when the consumer asked for their schema. `RetryRouter` looks for that and sends such a record to the retry topic, with its original bytes, instead of the DLT.
 
 Recovery strategy — `RetryRouter`, the recoverer shared with the drain job, keyed off the **cause chain**:
 
 | Root cause | Behavior |
 |---|---|
 | a ***transient failure*** anywhere in the cause chain — the database unreachable or briefly overloaded: `CannotCreateTransactionException`, `DataAccessResourceFailureException` (incl. `CannotGetJdbcConnectionException`), `TransientDataAccessException`, [`RecoverableDataAccessException`][RecoverableDataAccessException], `SQLTransientException`, `SQLRecoverableException` | Treated as transient — forwarded to **`library-events.retry`** with header `retry-attempt: 1`, same partition number; the scheduled drain job retries it ([below](#retry-topic-and-the-scheduled-drain)) |
-| anything else ([`IllegalArgumentException`][IllegalArgumentException], `DataIntegrityViolationException`, `DeserializationException`, or any exception that survives all retries) | Routed via [`DeadLetterPublishingRecoverer`][DeadLetterPublishingRecoverer] to **`library-events.DLT`**, same partition number as the original record |
+| ***Schema Registry unreachable*** while reading the record: a network error or a `5xx` answer | the same |
+| anything else ([`IllegalArgumentException`][IllegalArgumentException], `DataIntegrityViolationException`, bytes that are not Avro or are cut off, or any other exception that survives all retries) | Routed via [`DeadLetterPublishingRecoverer`][DeadLetterPublishingRecoverer] to **`library-events.DLT`**, same partition number as the original record |
 
 ***What lands on the DLT*** — the library consumers publish with a [`DelegatingByTypeSerializer`][DelegatingByTypeSerializer] (set by a `DefaultKafkaProducerFactoryCustomizer` bean):
 
@@ -366,12 +356,12 @@ The partition is *not* blocked forever by a poison message, which is the whole p
 <a id="retry-topic-and-the-scheduled-drain"></a>
 ### <span style="color:hsl(211,80%,58%)">Retry topic and the scheduled drain</span>
 
-A recoverable failure (the database is down) is worth retrying later, but not by holding the record in the app (a restart would start the wait again) and not by re-publishing it to `library-events` (that loops forever and loses the headers). It moves to ***`library-events.retry`*** at once, and a ***scheduled job*** retries it:
+A transient failure (the database or Schema Registry is down) is worth retrying later, but not by holding the record in the app (a restart would start the wait again) and not by re-publishing it to `library-events` (that loops forever and loses the headers). It moves to ***`library-events.retry`*** at once, and a ***scheduled job*** retries it:
 
 ```mermaid
 flowchart LR
     M[(library-events)] --> L[main listener<br/>3 in-place attempts]
-    L -->|transient failure<br/>e.g. database down| R[(library-events.retry<br/>retry-attempt: 1)]
+    L -->|database or registry<br/>unavailable| R[(library-events.retry<br/>retry-attempt: 1)]
     L -->|anything else| D[(library-events.DLT)]
     R --> J[RetryTopicDrainer<br/>every app.retry.interval]
     J -->|still recoverable,<br/>attempts left| R
@@ -392,7 +382,7 @@ flowchart LR
 2. It notes where each partition ends ***now*** and processes only records below that point ***that have waited `app.retry.delay`*** on the retry topic, judged by the record's timestamp (the time it was forwarded). A record re-queued during the run — or forwarded seconds ago by the other consumer app, whose schedule runs independently — waits for a later run, so ***attempts are at least `app.retry.delay` apart***. A run also stops at `app.retry.max-run`, checked before each record (it fetches at most 50 per poll), because with the database down every attempt can take a connection timeout.
 3. Each record: Kafka transaction 1 = `processLibraryEvent` + the record's offset. On failure that transaction aborts (dropping a state record it may have sent) and transaction 2 forwards the record through `RetryRouter` — back to the retry topic with `retry-attempt + 1`, or to the DLT once `app.retry.max-attempts` are used up — together with the offset.
 4. A crash loses nothing: offsets are committed per record. If Kafka itself fails mid-run, the run stops and the next one reads that record again; a record whose database work had already committed is skipped by `processed_event` ([§6](#6-idempotent-consumer)).
-5. ***Schema Registry unreachable*** (a network error or a 5xx while deserializing — each run starts with an empty schema cache) counts as an outage, not a bad record: the run stops without committing that record, which waits for the next run instead of being dead-lettered.
+5. If ***Schema Registry*** is unreachable, the run stops without committing the record, and the next run reads it again. This doesn't use up an attempt, so a long registry outage never sends good records to the DLT. (Each run starts with an empty schema cache, so it always needs the registry.)
 
 ```yaml
 app:
@@ -415,7 +405,7 @@ app:
 <a id="8-manual-offset-commits"></a>
 ## <span style="color:hsl(84,80%,58%)">8. ✋ <a name="h-08-manual-offset-commits"><img src="images/icons/heading/README/08-manual-offset-commits.svg" height="36" align="middle" alt="Manual offset commits"></a></span>
 
-A second, intentionally minimal listener, `LibraryEventsConsumerManualOffset` ([`@Profile("manual-offset")`][Profile]; the default `LibraryEventsConsumer` is `@Profile("!manual-offset")`, so the two never run together), demonstrates the other end of the offset-commit spectrum:
+A second, intentionally minimal listener, `LibraryEventsConsumerManualOffset` ([`@Profile("manual-offset")`][Profile]; the default `LibraryEventsConsumer` is `@Profile("!manual-offset")`, so the two never run together), shows how a listener commits its offset itself. It only logs the record. Because it uses the same consumer group, the events it acknowledges ***never reach the database***, so use it only to see the mechanism:
 
 ```java
 @KafkaListener(topics = {"library-events"}, groupId = "${spring.kafka.consumer.group-id}",
@@ -423,6 +413,7 @@ A second, intentionally minimal listener, `LibraryEventsConsumerManualOffset` ([
         properties = LibraryEventsConsumer.AVRO_READER_TYPE)
 public void onMessage(ConsumerRecord<Integer, LibraryEventAvro> consumerRecord,
                       Acknowledgment acknowledgment) {
+    log.info("ConsumerRecord (manual offset): {}", consumerRecord);
     acknowledgment.acknowledge();
 }
 ```
@@ -630,6 +621,10 @@ A ***share group*** (KIP-932, "Queues for Kafka" — GA in Kafka 4.2, as of 2026
 | Members vs partitions | at most one member per partition | ***more members than partitions*** is fine |
 | Ordering | per partition | none |
 | Progress | committed offset | per-record ***acknowledgement*** (with a lock and a delivery count) |
+| Retries and poison records | the application's job (seek, DLT) | the broker redelivers released records and gives up after `group.share.delivery.count.limit` deliveries |
+| Guarantee | exactly-once into Kafka is possible (transactions) | at-least-once |
+
+***When to use which.*** Take a consumer group for order per key, exactly-once into Kafka, stateful processing or replay by offset. Take a share group for independent tasks that take unequal time, where one slow record shouldn't hold up the ones behind it.
 
 ```java
 @KafkaListener(topics = "coffee-orders", groupId = "coffee-baristas",
@@ -642,7 +637,7 @@ public void onMessage(ConsumerRecord<String, CoffeeOrder> record, ShareAcknowled
 
 - ***Container*** — `ShareKafkaListenerContainerFactory` + `DefaultShareConsumerFactory`, `ShareAckMode.MANUAL` (the listener acknowledges each record). The consumer config is copied from the normal one ***minus*** the settings share consumers reject (`isolation.level`, `auto.offset.reset`, `enable.auto.commit`, `group.protocol`, ...).
 - ***Acknowledgements*** — `acknowledge()` = ACCEPT (done), `release()` = RELEASE (redeliver, maybe to another barista; delivery count + 1), `reject()` = REJECT (poison, never again), `renew()` = extend the lock.
-- ***Built-in poison handling*** — a record is locked while in flight (`group.share.record.lock.duration.ms`); after `group.share.delivery.count.limit` attempts it is archived.
+- ***The lock can expire*** — a record is locked while a barista works on it (`group.share.record.lock.duration.ms`). If the work takes longer, another barista gets the same record while the first is still busy. So handlers must be idempotent, or call `renew()` in time.
 - ***Where it starts*** — a new share group starts at the ***latest*** offset; change it with the group config `share.auto.offset.reset=earliest`.
 - ***Try it*** — a customer name starting with `busy` is released on its first delivery. Real run:
 
@@ -693,7 +688,7 @@ events-consumer-a-0          library-events:2      library-events:2      false
 events-consumer-b-0          library-events:0,1    library-events:0,1    true
 ```
 
-`UPGRADED=true` marks the KIP-848 member; the broker computed the target assignment for both. consumer-b runs the same 51 tests as consumer-a, on the KIP-848 protocol.
+`UPGRADED=true` marks the KIP-848 member; the broker computed the target assignment for both. consumer-b runs the same tests as consumer-a, on the KIP-848 protocol.
 
 ---
 
@@ -709,6 +704,7 @@ curl -X POST 'localhost:8081/v1/library-events/replay?timestamp=1760000000000'  
 ```
 
 - ***Only the owner can seek*** — partitions are split between the two apps; the other app answers `409` with its own partitions. Real run: consumer-b (owner of P1) → `202 {"partition":1,"fromOffset":8}`; consumer-a → `409 {"error":"partition 1 is not assigned to this app","ownedPartitions":[2]}`.
+- ***Bad input*** — a negative offset gets `400`, before anything is queued.
 - ***Replays are safe*** — redelivered records hit the idempotent consumer: `Skipping duplicate record topic=library-events partition=1 offset=8`, and the database is unchanged. To really re-apply a range, delete its `processed_event` rows first.
 - ***The seek runs on the consumer thread*** before its next `poll()`; the REST call only queues it.
 - ***From the CLI*** (stopped group only): `kafka-consumer-groups --reset-offsets --to-offset 8 --topic library-events:1 --group library-events-listener-group --execute`.
@@ -835,20 +831,6 @@ Kafka transactions stop at Kafka. A consumer that writes to a database (or calls
 - ***Events caused by the write*** — store them in an outbox in the same transaction, never `send()` after the commit (dual write). The producer's coffee orders do this ([events-producer §8](../events-producer/README.md#8-transactional-outbox-for-coffee-orders-debezium)).
 - ***Commit the offset last.***
 
-### <span style="color:hsl(84,80%,58%)">Share groups vs consumer groups</span>
-
-| | Consumer group | Share group |
-|---|---|---|
-| Partition → consumer | exclusive | shared, records handed out one by one |
-| Max parallelism | partition count | independent of partitions (the broker still caps in-flight records per partition) |
-| Ordering | per partition | none, not even per key |
-| Progress | committed offset | per-record state: acquired, acknowledged, archived |
-| Retry / poison | application (seek, DLT) | delivery count + `RELEASE` / `REJECT`, archived after `group.share.delivery.count.limit` |
-| Transactions | `sendOffsetsToTransaction` | at-least-once only |
-
-- ***Lease expiry duplicates*** — processing longer than `group.share.record.lock.duration.ms` lets another consumer take the same record while the first still works; handlers must be idempotent, or `renew()` the lock.
-- ***Pick a consumer group*** for per-key order, exactly-once into Kafka, stateful processing or offset replay; ***a share group*** for independent tasks with uneven processing time. Here both read `coffee-orders` ([§13](#13-share-groups-kafka-as-a-queue)).
-
 ### <span style="color:hsl(300,80%,58%)">Threads: concurrency, virtual threads, reactive</span>
 
 - ***`concurrency`*** = consumers per app; threads beyond the partition count idle. Scaling horizontally (more instances) is preferred in the cloud. Here 1 per app, so 2 members for 3 partitions ([§4](#4-two-consumers-one-group-consumer-a-and-consumer-b)).
@@ -920,42 +902,15 @@ Kafka transactions stop at Kafka. A consumer that writes to a database (or calls
 | `spring.threads.virtual.enabled` | `true` | listener containers run on virtual threads ([§17](#17-consumer-concepts)) |
 | `spring.kafka.consumer.auto-offset-reset` | `earliest` | a new group reads everything retained |
 
-#### <span style="color:hsl(188,80%,45%)">Clients</span>
-
-```yaml
-spring:
-  kafka:
-    security:
-      protocol: SASL_SSL
-    ssl:
-      trust-store-location: file:${KAFKA_TRUSTSTORE:../certs/kafka.truststore.p12}
-      trust-store-password: ${KAFKA_TRUSTSTORE_PASSWORD:kafka-dev-secret}
-      trust-store-type: PKCS12
-    properties:
-      sasl.mechanism: SCRAM-SHA-512
-      sasl.jaas.config: org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_USERNAME:events-consumer}" password="${KAFKA_PASSWORD:events-consumer-secret}";
-```
-
-- Producers, consumers, admin clients and Kafka Streams all read `spring.kafka.security`, `spring.kafka.ssl` and `spring.kafka.properties`. The Streams app builds its own configuration bean, so `OrdersStreamsConfiguration` copies them in.
-- ***Relative truststore path*** — relative to the module directory (the IDE's and Maven's working directory); `KAFKA_TRUSTSTORE` overrides it.
-- ***Tests stay plaintext*** — each module's `src/test/resources/config/application.yml` sets `security.protocol: PLAINTEXT`, and Spring Boot loads it on top of `application.yml`.
-- ***Console tools on the host*** need a properties file (`--command-config`) with the same five settings (`security.protocol`, `sasl.mechanism`, `sasl.jaas.config`, `ssl.truststore.location`, `ssl.truststore.password`). Inside docker keep using `kafka-N:29092`.
-
-***Logging*** — Spring Boot logs through ***Logback***; each app has a `logback-spring.xml`:
-
-- ***Console*** — Spring Boot's coloured default pattern.
-- ***File*** — `logs/<app-name>.log` (directory from `LOG_DIR`, default `logs/` in the working directory, git-ignored), rolled daily or at 10 MB, gzipped, kept 7 days / 200 MB.
-- ***Levels*** — `com.learnkafka` at `DEBUG`; Kafka's `AbstractConfig` and Confluent's serializer config dumps (the long "ConsumerConfig values: ..." blocks printed on every client start) at `WARN`.
-- `<springProperty>` reads `spring.application.name`, so each app's file and log lines carry its own name.
+The connection settings (TLS, SCRAM, truststore path, plaintext in tests) and the logging setup are the same in every app: [events-producer §11](../events-producer/README.md#11-configuration). The consumers log in as `events-consumer`.
 
 ---
 
 <a id="19-gotchas"></a>
 ## <span style="color:hsl(201,80%,58%)">19. 🪤 <a name="h-19-gotchas-avro-1-12-spring-boot-4"><img src="images/icons/heading/README/19-gotchas-avro-1-12-spring-boot-4.svg" height="36" align="middle" alt="Gotchas (Avro 1.12 / Spring Boot 4)"></a></span>
 
-- ***Trusted packages:*** Avro ≥ 1.12.1 ([`ClassSecurityValidator`][ClassSecurityValidator], the fix for the 2025 Avro deserialization CVE) only instantiates [`SpecificRecord`][SpecificRecord] classes from trusted packages. Every app sets `org.apache.avro.SERIALIZABLE_PACKAGES=com.learnkafka.avro,com.learnavro.domain.generated` in `main()`; tests get the same value from Surefire's `systemPropertyVariables` in `kafka-core/pom.xml`. Without it every send fails with `SecurityException: Forbidden com.learnkafka.avro.LibraryEventAvro`.
-- ***Renaming an Avro record*** needs `aliases` in the new schema (or Schema Registry rejects it as incompatible), ***and*** consumers need `specific.avro.value.type`, because the specific reader looks up the Java class by the writer's name ([events-producer §2](../events-producer/README.md#2-the-library-event-libraryeventavsc), [§2](#2-consumers)).
-- ***Boot 4 modularity:*** depend on `spring-boot-starter-kafka`, not bare `spring-kafka` — the Kafka auto-configuration ([`KafkaTemplate`][KafkaTemplate], listener container factory) lives in `spring-boot-kafka`.
+Three gotchas hit the producer as well and are explained in [events-producer §12](../events-producer/README.md#12-gotchas): Avro's trusted packages, renaming an Avro record (on this side it needs `specific.avro.value.type`, [§2](#2-consumers)), and depending on `spring-boot-starter-kafka` instead of bare `spring-kafka`. These are specific to the consumers:
+
 - ***Avro strings are [`CharSequence`][CharSequence]*** ([`Utf8`][Utf8]) in the generated getters — call `.toString()` when mapping to Java types (`LibraryEventEntityMapper` does).
 - ***`DefaultKafkaProducerFactoryCustomizer` must be a `static` `@Bean`*** in a config class that also injects the `KafkaTemplate`; otherwise the producer factory and the config class wait on each other (circular reference).
 - ***Spring's consumer factory re-configures deserializer instances*** from the consumer properties, so put `schema.registry.url` in those properties rather than calling `configure()` yourself.
@@ -970,19 +925,31 @@ spring:
 <a id="20-tests"></a>
 ## <span style="color:hsl(120,80%,58%)">20. 🧪 <a name="h-20-tests"><img src="images/icons/heading/README/20-tests.svg" height="36" align="middle" alt="Tests"></a></span>
 
-No Schema Registry container is needed: tests point `schema.registry.url` at ***`mock://...`***, Confluent's in-memory registry shared by every serializer/deserializer in the JVM with the same scope. The library consumers and the producer (coffee outbox) also use a real ***PostgreSQL Testcontainer*** (`TestcontainersConfiguration`, [`@ServiceConnection`][ServiceConnection]), so Flyway runs the production migrations in every test run.
+No Schema Registry container is needed: tests point `schema.registry.url` at ***`mock://...`***, Confluent's in-memory registry shared by every serializer/deserializer in the JVM with the same scope. The tests also use a real ***PostgreSQL Testcontainer*** (`TestcontainersConfiguration`, [`@ServiceConnection`][ServiceConnection]), so Flyway runs the production migrations in every test run.
 
-51 tests per app, identical in a and b (consumer-b runs them on the KIP-848 protocol):
+54 tests per app, identical in a and b (consumer-b runs them on the KIP-848 protocol):
 
-- `RetryRouterTest` (13, unit) — the real outage exception chains (JPA transaction can't start, no pool connection) and a transient data-access failure are recoverable, a constraint violation is not; `RecoverableDataAccessException` is found anywhere in the cause chain; first hop → retry topic with `retry-attempt 1`, the header replaced not appended, out of attempts → DLT, non-recoverable → DLT at once; a malformed header counts as the first hop, a negative one as no attempt, a huge one goes to the DLT; a record on `library-events` that still carries the header (re-driven from the DLT) starts again at 1.
-- `RetryTopicDrainerTest` (4, unit) — the drain consumer pins `enable.auto.commit=false` and `isolation.level=read_committed` whatever the shared config says; Schema Registry refusing connections or answering 5xx is an outage (the run stops, the record waits), a bad record is not.
-- `RetryPropertiesTest` (3) — a zero `app.retry.interval` and a negative `max-run` are rejected at startup; a zero `delay` is allowed.
-- `RetryTopicIntegrationTest` (8) — a real outage (the Testcontainers database refusing connections) goes to the retry topic and is drained once the database is back; a record forwarded less than `app.retry.delay` ago waits for a later run; `max-run` is checked between records; a recoverable failure is forwarded once (no loop on `library-events`); a drain run saves the book once the database is back; a record that keeps failing gets one attempt per run and lands on the DLT with `retry-attempt 3` and the exception headers; non-Avro bytes on the retry topic go to the DLT unchanged; a failed forward commits nothing and the next run reads the record again.
-- `LibraryEventsConsumerIntegrationTest` (16) — `@EmbeddedKafka`-backed. Publishes NEW/UPDATE events (built from readable JSON by the `AvroEvents` test helper) and checks the consumer spy, service spy and database state, including "update with unknown id is consumed but not persisted". Two tests read `library-events.DLT` back: an unknown-id update arrives as Avro with `IllegalArgumentException` in `kafka_dlt-exception-cause-fqcn`, and bytes that are not Avro arrive unchanged with `DeserializationException` — the listener never runs for them. `redeliveredRecord_isAppliedOnce` proves the idempotent consumer, and `coffeeOrder_isConsumed` sends a String-keyed `CoffeeOrder` and checks the coffee listener receives it typed. Five feature tests: `flakyCoffeeOrder_succeedsOnRetryTopic`, `failingCoffeeOrder_endsOnDlt` (4 attempts, then `coffee-orders-dlt`), `processedEvent_publishesLatestState` (compacted topic keyed by the DB id), `shareGroup_releasedOrderIsRedelivered` (delivery count 1 → RELEASE → delivery 2 → ACCEPT) and `replay_redeliversAndIsSkipped`. Base event and deterministic failures: `resentEvent_sameEventId_isAppliedOnce` (same eventId at a new offset → applied once), `newEventWithId_isDeadLettered_withoutRetry` and `duplicateBookId_isDeadLettered_withoutRetry` (DLT after exactly one attempt).
-- `LibraryEventsConsumerManualOffsetTest` (1) — runs with the `manual-offset` profile, checks that only the manual listener is active, and that its `acknowledge()` commits the offset (read back with the Kafka `Admin` client).
-- `LibraryEventsConsumerContainerTest` (4) — Testcontainers variant with a real `cp-kafka:8.3.2` broker.
-- `EventMetadataMdcInterceptorTest` (2) — the record's metadata goes into the MDC and is cleared afterwards; legacy records leave it empty.
-- ***Test sends use `executeInTransaction`*** because the `KafkaTemplate` is transactional. The embedded broker sets `transaction.state.log.replication.factor=1` and `min.isr=1`, since it is a single node.
+| Test class | Tests | What it checks |
+|---|---|---|
+| `RetryRouterTest` | 16 | what is transient and what is not, using the real exception chains of a database outage and of an unreachable Schema Registry; how `retry-attempt` counts, and what a missing, malformed or huge header means |
+| `RetryTopicDrainerTest` | 1 | the drain consumer always uses `enable.auto.commit=false` and `isolation.level=read_committed` |
+| `RetryPropertiesTest` | 3 | a zero `interval` or a negative `max-run` stops the app; a zero `delay` is allowed |
+| `RetryTopicIntegrationTest` | 8 | a real database outage: records move to the retry topic and are drained when the database is back; waiting time, run length, last attempt → DLT, and a failed forward that commits nothing |
+| `LibraryEventsConsumerIntegrationTest` | 16 | `@EmbeddedKafka`: the main path and every feature above, listed below |
+| `LibraryEventsConsumerManualOffsetTest` | 1 | with the `manual-offset` profile only that listener runs, and `acknowledge()` commits the offset |
+| `LibraryEventsConsumerContainerTest` | 4 | the main path again on a real `cp-kafka:8.3.2` broker |
+| `ReplayControllerTest` | 3 | `202`, `409` for a partition of the other app, `400` for a negative offset |
+| `EventMetadataMdcInterceptorTest` | 2 | the event's metadata is in the log context while a record is processed, and gone afterwards |
+
+The 16 tests of `LibraryEventsConsumerIntegrationTest` are a good place to see each behaviour in code:
+
+- ***Library events*** — NEW and UPDATE reach the database; an UPDATE with an unknown id doesn't.
+- ***Dead letters*** — a failed update arrives on the DLT as Avro, bytes that are not Avro arrive unchanged; a NEW with an id and a duplicate `bookId` land there after exactly one attempt.
+- ***Applied once*** — `redeliveredRecord_isAppliedOnce` (same offset again) and `resentEvent_sameEventId_isAppliedOnce` (same event at a new offset).
+- ***Coffee orders*** — `flakyCoffeeOrder_succeedsOnRetryTopic`, `failingCoffeeOrder_endsOnDlt`, and `shareGroup_releasedOrderIsRedelivered`.
+- ***State topic and replay*** — `processedEvent_publishesLatestState`, `replay_redeliversAndIsSkipped`.
+
+Test sends use `executeInTransaction`, because the consumers' `KafkaTemplate` is transactional.
 
 ```bash
 cd kafka-core && mvn -pl schemas,events-consumer-a,events-consumer-b clean install
@@ -1044,7 +1011,7 @@ t≈90 s+   attempt → out of app.retry.max-attempts (3) → library-events.DLT
 - ***Each run is bounded*** — `app.retry.max-run` (1 m), checked before each record, because with the database down every attempt costs a connection timeout.
 - ***After the outage*** — the DLT holds them with `retry-attempt 3` and `kafka_dlt-exception-*` headers. Re-drive by publishing them back to `library-events`; a record that arrives there with a `retry-attempt` header starts again at 1. `processed_event` makes the re-drive safe if some had succeeded.
 - ***A longer outage budget*** — raise `app.retry.max-attempts` or `app.retry.delay` ([§18](#18-configuration)).
-- ***Schema Registry down instead*** — the drainer treats an unreachable registry as an outage, not a bad record: the run stops without committing, and the record waits for the next run ([§7](#retry-topic-and-the-scheduled-drain)).
+- ***Schema Registry down instead*** — records whose schema the consumer already knows are processed normally. The others go to the retry topic and wait there until the registry is back, without using up attempts ([§7](#retry-topic-and-the-scheduled-drain)).
 
 <a id="21-4-a-book-shows-an-older-title-although-a-newer-update-was"></a>
 ### <span style="color:hsl(230,80%,58%)">21.4 🔥 A book shows an older title although a newer UPDATE was processed. How?</span>
@@ -1101,7 +1068,6 @@ t≈90 s+   attempt → out of app.retry.max-attempts (3) → library-events.DLT
 [Acknowledgment]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/support/Acknowledgment.java
 [BackOff]: https://github.com/spring-projects/spring-framework/blob/v7.0.10/spring-core/src/main/java/org/springframework/util/backoff/BackOff.java
 [CharSequence]: https://github.com/openjdk/jdk/blob/jdk-27-ga/src/java.base/share/classes/java/lang/CharSequence.java
-[ClassSecurityValidator]: https://github.com/apache/avro/blob/release-1.12.2/lang/java/avro/src/main/java/org/apache/avro/util/ClassSecurityValidator.java
 [ConsumerRecordRecoverer]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/listener/ConsumerRecordRecoverer.java
 [DeadLetterPublishingRecoverer]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/listener/DeadLetterPublishingRecoverer.java
 [DefaultAfterRollbackProcessor]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/listener/DefaultAfterRollbackProcessor.java
@@ -1109,12 +1075,10 @@ t≈90 s+   attempt → out of app.retry.max-attempts (3) → library-events.DLT
 [GenericRecord]: https://github.com/apache/avro/blob/release-1.12.2/lang/java/avro/src/main/java/org/apache/avro/generic/GenericRecord.java
 [IllegalArgumentException]: https://github.com/openjdk/jdk/blob/jdk-27-ga/src/java.base/share/classes/java/lang/IllegalArgumentException.java
 [JpaTransactionManager]: https://github.com/spring-projects/spring-framework/blob/v7.0.10/spring-orm/src/main/java/org/springframework/orm/jpa/JpaTransactionManager.java
-[KafkaTemplate]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/core/KafkaTemplate.java
 [KafkaTransactionManager]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/transaction/KafkaTransactionManager.java
 [NewTopic]: https://github.com/apache/kafka/blob/4.2.2/clients/src/main/java/org/apache/kafka/clients/admin/NewTopic.java
 [Profile]: https://github.com/spring-projects/spring-framework/blob/v7.0.10/spring-context/src/main/java/org/springframework/context/annotation/Profile.java
 [RecoverableDataAccessException]: https://github.com/spring-projects/spring-framework/blob/v7.0.10/spring-tx/src/main/java/org/springframework/dao/RecoverableDataAccessException.java
 [ServiceConnection]: https://github.com/spring-projects/spring-boot/blob/v4.1.2/spring-boot-project/spring-boot-testcontainers/src/main/java/org/springframework/boot/testcontainers/service/connection/ServiceConnection.java
-[SpecificRecord]: https://github.com/apache/avro/blob/release-1.12.2/lang/java/avro/src/main/java/org/apache/avro/specific/SpecificRecord.java
 [Transactional]: https://github.com/spring-projects/spring-framework/blob/v7.0.10/spring-tx/src/main/java/org/springframework/transaction/annotation/Transactional.java
 [Utf8]: https://github.com/apache/avro/blob/release-1.12.2/lang/java/avro/src/main/java/org/apache/avro/util/Utf8.java

@@ -22,11 +22,9 @@ import java.time.Duration;
 /**
  * Kafka Streams topology for order count and revenue aggregation.
  *
- * GoF patterns:
- *  - Template Method: orderTopology() defines the processing skeleton; aggregation
- *    steps (count, revenue, windowed count/revenue, revenue ⋈ store) are extracted into
- *    aggregateOrdersCountAndRevenue() per order type.
- *  - Strategy: branching logic (GENERAL vs RESTAURANT) is a pluggable predicate.
+ * orderTopology() reads the orders, splits them into GENERAL and RESTAURANT, and calls
+ * aggregateOrdersCountAndRevenue() once per type, so both types get the same five results:
+ * count, revenue, windowed count, windowed revenue, and revenue joined with the store.
  */
 @Slf4j
 @Component
@@ -64,8 +62,14 @@ public class OrdersTopology {
      */
     public static final Duration WINDOW_RETENTION = Duration.ofHours(1);
 
-    // Spring Kafka Streams requires @Autowired method injection to register the topology
-    /** Processes. */
+    /**
+     * Store behind the stores table. It is the name Kafka Streams once generated, now fixed: a generated name
+     * contains the step's number, so adding a step before it would rename the store. The app would then start
+     * with an empty table and join nothing until every store is sent again.
+     */
+    static final String STORES_TABLE = "stores-STATE-STORE-0000000002";
+
+    /** Spring injects the StreamsBuilder it will start; everything added to it here becomes the topology. */
     @Autowired
     public void process(StreamsBuilder streamsBuilder) {
         orderTopology(streamsBuilder);
@@ -77,10 +81,12 @@ public class OrdersTopology {
                 .stream(ORDERS,
                         Consumed.with(Serdes.String(), new JacksonJsonSerde<>(Order.class))
                                 .withTimestampExtractor(new OrderTimeStampExtractor()))
+                .filter(OrdersTopology::isUsable)
                 .selectKey((key, order) -> order.locationId());
 
         var storesTable = streamsBuilder
-                .table(STORES, Consumed.with(Serdes.String(), new JacksonJsonSerde<>(Store.class)));
+                .table(STORES, Consumed.with(Serdes.String(), new JacksonJsonSerde<>(Store.class)),
+                        Materialized.as(STORES_TABLE));
 
         storesTable.toStream()
                 .peek((key, store) -> log.debug("Store: key={} value={}", key, store));
@@ -101,6 +107,19 @@ public class OrdersTopology {
         aggregateOrdersCountAndRevenue(branches.get("split-restaurant"), storesTable,
                 RESTAURANT_ORDERS_COUNT, RESTAURANT_ORDERS_REVENUE,
                 RESTAURANT_ORDERS_COUNT_WINDOWS, RESTAURANT_ORDERS_REVENUE_WINDOWS, RESTAURANT_ORDERS_REVENUE_WITH_ADDRESS);
+    }
+
+    /**
+     * An order without a store, an amount or a type cannot be aggregated. It is logged and skipped here:
+     * without a store or an amount, a NullPointerException further down would stop the application, and
+     * stop it again at the same record after every restart; without a type, the split would drop it silently.
+     */
+    private static boolean isUsable(String key, Order order) {
+        if (order != null && order.locationId() != null && order.finalAmount() != null && order.orderType() != null) {
+            return true;
+        }
+        log.warn("Skipping order without locationId, finalAmount or orderType: key={} order={}", key, order);
+        return false;
     }
 
     /**

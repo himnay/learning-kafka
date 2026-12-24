@@ -34,9 +34,9 @@ import java.util.concurrent.TimeoutException;
  * (app.key-routing.substring-partitions) lands on the same partition. The response says which one.
  * POST /partitions/{partition} skips the partitioner and sends to the partition the caller names.
  *
- * It builds its own String/String KafkaTemplate from Boot's producer
- * factory: a second KafkaTemplate bean would make Boot's auto-configured one back off. Everything
- * else (acks, idempotence, zstd compression, linger.ms) is inherited from that factory.
+ * It builds its own String/String KafkaTemplate from Boot's producer factory: a second KafkaTemplate
+ * bean would make Boot's auto-configured one back off. Everything else (acks, idempotence, zstd
+ * compression, linger.ms) is inherited from that factory.
  */
 @Slf4j
 @RestController
@@ -65,7 +65,8 @@ public class KeyRoutingProducer {
 
     /**
      * Boot's producer settings, plus: String keys and values, and the substring partitioner with
-     * its rules as a producer property (it reads them in configure()). Own client id, as for coffee.
+     * its rules as a producer property (it reads them in configure()). Its own client id keeps its
+     * metrics and log lines apart from the library producer's.
      */
     @SuppressWarnings("unchecked")
     private static KafkaTemplate<String, String> routingTemplate(ProducerFactory<?, ?> producerFactory,

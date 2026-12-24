@@ -29,7 +29,8 @@ spring:
       # Compression happens here, before anything is sent: records collect in a per-partition
       # batch, the batch is zstd-compressed as one block, and that block crosses the network, is
       # stored as-is by the broker (topic compression.type=producer) and is decompressed by the
-      # consumer. Applies to every template built from this factory (library, coffee, key-routing).
+      # consumer. Applies to every template built from this factory (library, key-routing);
+      # coffee orders are published by Debezium, not by this producer.
       compression-type: zstd
       properties:
         acks: all
@@ -39,8 +40,9 @@ spring:
         # One compressed block per batch, so bigger batches compress better. Wait up to 20 ms
         # (Kafka 4 default: 5) for more records to join; batch.size (16 KB) still caps a batch.
         linger.ms: 20
-        # Confluent Schema Registry (kafka-core docker compose). The serializer registers each
-        # schema on first send: subjects "library-events-value" and "coffee-orders-value".
+        # Confluent Schema Registry (kafka-core docker compose). Library events register
+        # subject "library-events-value" on the first send; CoffeeOrderPayloadSerializer reads this URL
+        # too and registers "coffee-orders-value" on the first order.
         schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085}
   # ── Database: coffee orders are stored with their outbox event (schema coffee) ──
   datasource:

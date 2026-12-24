@@ -34,9 +34,6 @@ import java.util.function.Function;
 /**
  * Queries Kafka Streams materialized state stores for order counts and revenue.
  *
- * GoF Strategy: the store name is resolved per order type, making the retrieval strategy
- * interchangeable without changing the query logic.
- *
  * Every store iterator is a native RocksDB resource and MUST be closed — {@link #collect} does
  * that with try-with-resources. Window times are UTC, matching OrderTimeStampExtractor.
  */

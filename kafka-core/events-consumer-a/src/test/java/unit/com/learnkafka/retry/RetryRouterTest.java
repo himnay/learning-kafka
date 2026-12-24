@@ -1,10 +1,14 @@
 package com.learnkafka.retry;
 
 import com.learnkafka.retry.RetryRouter.Route;
+import io.confluent.kafka.schemaregistry.client.rest.exceptions.RestClientException;
+import io.confluent.kafka.serializers.KafkaAvroDeserializer;
+import io.confluent.kafka.serializers.KafkaAvroSerializer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.SerializationException;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.record.TimestampType;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,19 +19,28 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.hibernate.exception.JDBCConnectionException;
+import org.springframework.core.log.LogAccessor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.dao.RecoverableDataAccessException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.transaction.CannotCreateTransactionException;
 
-import java.sql.SQLTransientConnectionException;
 import org.springframework.kafka.core.KafkaOperations;
 import org.springframework.kafka.listener.ListenerExecutionFailedException;
+import org.springframework.kafka.support.KafkaUtils;
 import org.springframework.kafka.support.SendResult;
+import org.springframework.kafka.support.serializer.DeserializationException;
+import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
+import org.springframework.kafka.support.serializer.SerializationUtils;
 
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.sql.SQLTransientConnectionException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.StreamSupport;
@@ -191,6 +204,69 @@ class RetryRouterTest {
         var sent = sent();
         assertThat(sent.topic()).isEqualTo(RETRY);
         assertThat(attemptValues(sent)).containsExactly("1");
+    }
+
+    @Test
+    @DisplayName("Schema Registry down: a good record goes to the retry topic with its original bytes, not to the DLT")
+    void registryUnreachable_goesToRetryTopicWithOriginalBytes() throws Exception {
+        stubSend();
+        byte[] goodRecord = {0, 0, 0, 0, 1, 2, 3};   // magic byte, schema id 1, payload
+        var record = recordReadWith("http://localhost:" + closedPort(), goodRecord);
+
+        router.accept(record, null, deserializationFailureOf(record));
+
+        var sent = sent();
+        assertThat(sent.topic()).isEqualTo(RETRY);
+        assertThat(sent.value()).isEqualTo(goodRecord);
+        assertThat(attemptValues(sent)).containsExactly("1");
+    }
+
+    @Test
+    @DisplayName("Schema Registry answering 5xx is an outage too; an unknown schema id (404) is a bad record")
+    void registryAnswers_5xxIsAnOutage_404IsNot() {
+        assertThat(router.route(record(MAIN, null), new SerializationException("Error retrieving Avro value schema for id 1",
+                new RestClientException("Internal error", 500, 50001)))).isEqualTo(Route.RETRY);
+        assertThat(router.route(record(MAIN, null), new SerializationException("Error retrieving Avro value schema for id 1",
+                new RestClientException("Schema not found", 404, 40403)))).isEqualTo(Route.DLT);
+    }
+
+    @Test
+    @DisplayName("Bytes that are not Avro, and a truncated Avro payload (an EOFException), are bad records: DLT")
+    void badBytes_goToDlt() throws Exception {
+        String registryUrl = "mock://retry-router-test";
+        byte[] valid;
+        try (var serializer = new KafkaAvroSerializer()) {
+            serializer.configure(Map.of("schema.registry.url", registryUrl), false);
+            valid = serializer.serialize(MAIN, "a string long enough to cut in half");
+        }
+        byte[] truncated = Arrays.copyOf(valid, valid.length / 2);
+
+        for (byte[] bad : List.of("not avro".getBytes(UTF_8), truncated)) {
+            var failure = deserializationFailureOf(recordReadWith(registryUrl, bad));
+            assertThat(router.route(record(MAIN, null), failure)).isEqualTo(Route.DLT);
+        }
+    }
+
+    /** What the consumer hands to the listener container when the value can't be deserialized. */
+    private static ConsumerRecord<Object, Object> recordReadWith(String registryUrl, byte[] value) {
+        var headers = new RecordHeaders();
+        try (var deserializer = new ErrorHandlingDeserializer<>(new KafkaAvroDeserializer())) {
+            deserializer.configure(Map.of("schema.registry.url", registryUrl), false);
+            assertThat(deserializer.deserialize(MAIN, headers, value)).isNull();
+        }
+        return new ConsumerRecord<>(MAIN, 2, 42L, ConsumerRecord.NO_TIMESTAMP, TimestampType.NO_TIMESTAMP_TYPE,
+                ConsumerRecord.NULL_SIZE, ConsumerRecord.NULL_SIZE, 7, null, headers, Optional.empty());
+    }
+
+    private static DeserializationException deserializationFailureOf(ConsumerRecord<?, ?> record) {
+        return SerializationUtils.getExceptionFromHeader(record, KafkaUtils.VALUE_DESERIALIZER_EXCEPTION_HEADER,
+                new LogAccessor(RetryRouterTest.class));
+    }
+
+    private static int closedPort() throws IOException {
+        try (var socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        }
     }
 
     private void stubSend() {

@@ -10,10 +10,10 @@ import org.springframework.stereotype.Component;
 import java.util.Map;
 
 /**
- * Serializes a CoffeeOrder exactly as the KafkaTemplate used to: Confluent wire format (magic byte +
+ * Serializes a CoffeeOrder exactly as a KafkaTemplate would: Confluent wire format (magic byte +
  * schema id + Avro binary), schema registered or looked up under subject "coffee-orders-value". The bytes
  * go into outbox_event.payload, and Debezium's BinaryDataConverter writes them to Kafka unchanged, so
- * consumers read them as before.
+ * consumers read them like any other Avro record.
  *
  * Schema Registry is still needed when an order is written (first use of the schema; cached after).
  */

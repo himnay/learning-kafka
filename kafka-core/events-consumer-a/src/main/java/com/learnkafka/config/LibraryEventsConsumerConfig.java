@@ -49,9 +49,8 @@ import java.util.Map;
  *     new transaction. RetryTopicDrainer retries what lands on the retry topic.
  *
  * GoF patterns applied:
- *   - Strategy      : pluggable recoverer (RetryRouter) injected into the AfterRollbackProcessor
- *   - Template Method : RetryRouter branches on exception type and attempt count
- *   - Factory Method  : @Bean creates the ConcurrentKafkaListenerContainerFactory
+ *   - Strategy       : pluggable recoverer (RetryRouter) injected into the AfterRollbackProcessor
+ *   - Factory Method : @Bean creates the ConcurrentKafkaListenerContainerFactory
  */
 @Slf4j
 @EnableKafka
@@ -110,8 +109,8 @@ public class LibraryEventsConsumerConfig {
     }
 
     /**
-     * Same container setup, but the listener commits each offset itself via
-     * {@code Acknowledgment.acknowledge()}, synchronously (MANUAL_IMMEDIATE).
+     * Same container setup, but the offset joins the record's Kafka transaction only when the listener
+     * calls {@code Acknowledgment.acknowledge()} (MANUAL_IMMEDIATE).
      */
     @Bean(MANUAL_ACK_CONTAINER_FACTORY)
     public ConcurrentKafkaListenerContainerFactory<Object, Object> manualAckContainerFactory(
@@ -151,8 +150,9 @@ public class LibraryEventsConsumerConfig {
     }
 
     /**
-     * The retry rule (shared with RetryTopicDrainer): RecoverableDataAccessException → library-events.retry
-     * with retry-attempt 1; anything else → DLT. A record keeps its partition number either way.
+     * The retry rule (shared with RetryTopicDrainer): database or Schema Registry unavailable →
+     * library-events.retry with retry-attempt 1; anything else → DLT. A record keeps its partition
+     * number either way.
      */
     @Bean
     public RetryRouter retryRouter() {

@@ -13,6 +13,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -59,6 +60,18 @@ class CoffeeOrdersControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"\"}"))
                 .andExpect(status().isBadRequest());
+
+        verify(coffeeOrderService, never()).place(any(), any());
+    }
+
+    @Test
+    @DisplayName("A name or nickName longer than its database column is a 400, not a failed INSERT")
+    void tooLongNamesRejected() throws Exception {
+        var tooLong = "x".repeat(256);
+        for (var body : List.of("{\"name\":\"" + tooLong + "\"}", "{\"name\":\"Ada\",\"nickName\":\"" + tooLong + "\"}")) {
+            mockMvc.perform(post("/v1/coffee-orders").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
 
         verify(coffeeOrderService, never()).place(any(), any());
     }

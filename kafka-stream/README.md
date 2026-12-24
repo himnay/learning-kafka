@@ -28,7 +28,7 @@ For the broader repo architecture, see the [root README](../README.md).
 | Piece | Version (as of 2026) | Used for |
 |---|---|---|
 | Spring Boot | 4.1.2 | app, REST API, Actuator (single default config, no profiles) |
-| Spring Kafka | 4.1.1 | `@EnableKafkaStreams`, `StreamsBuilderFactoryBean`, `JacksonJsonSerde` |
+| Spring Kafka | 4.1.2 | `@EnableKafkaStreams`, `StreamsBuilderFactoryBean`, `JacksonJsonSerde` |
 | Kafka Streams | 4.2.x | topology, state stores (RocksDB), interactive queries |
 | Kafka broker | the kafka-core cluster (`cp-kafka:8.3.2`, 3 brokers) | `orders`, `stores`, internal repartition/changelog topics |
 | Logback | via Spring Boot | console + rolling file (`logback-spring.xml`) |
@@ -73,13 +73,12 @@ kafka-stream/
 
 ```mermaid
 flowchart TD
-    OrdersTopic[("orders topic\n(KStream, key=orderId)")] --> Rekey["selectKey\n(key, order) -> order.locationId()"]
+    OrdersTopic[("orders topic\n(KStream, key=orderId)")] --> Filter["filter\nskip unusable orders"] --> Rekey["selectKey\n(key, order) -> order.locationId()"]
     StoresTopic[("stores topic\n(KTable, key=locationId)")] --> StoresTable["storesTable\n(current store info per store)"]
 
     Rekey --> Split{"split by orderType"}
     Split -->|"GENERAL"| GeneralStream["split-general KStream\n(key=locationId)"]
     Split -->|"RESTAURANT"| RestaurantStream["split-restaurant KStream\n(key=locationId)"]
-    Split -->|"neither"| Dropped["noDefaultBranch()\n— record is dropped"]
 
     GeneralStream --> GGroup["groupByKey"]
     GGroup --> GCount["count()"] --> GCountStore[("general_orders_count")]
@@ -97,11 +96,12 @@ flowchart TD
 
 Step by step, matching `orderTopology()` / `aggregateOrdersCountAndRevenue()`:
 
-1. ***Consume `orders`*** as a [`KStream<String, Order>`][KStream] keyed by `orderId`, using a custom `OrderTimeStampExtractor` — instead of Kafka's default (the record's producer/broker timestamp), the stream time used for windowing is pulled from `Order.orderedDateTime()` itself (read as UTC; falling back to `partitionTime` if the field is missing). That makes "when did this happen" business time, not "when did it arrive".
-2. ***`selectKey((key, order) -> order.locationId())`*** — re-keys every order by store location. This is a ***repartition***: Kafka Streams writes the re-keyed records to an internal repartition topic and re-reads them, because `groupByKey` and the join require records with the same key on the same partition.
-3. ***Consume `stores`*** as a [`KTable<String, Store>`][KTable] — the current-state view of each store — with a debug `peek()` on its stream representation. It feeds the join (§7).
-4. ***`split(...).branch(...).branch(...).noDefaultBranch()`*** — one `KStream` becomes two named branches, `split-general` and `split-restaurant`, by `order.orderType()`. `noDefaultBranch()` silently drops any other type.
-5. ***`aggregateOrdersCountAndRevenue(...)`*** runs identically for each branch (the GoF Template Method referenced in the root README) and builds five stores per order type:
+1. ***Consume `orders`*** as a [`KStream<String, Order>`][KStream] keyed by `orderId`, using a custom `OrderTimeStampExtractor` — instead of Kafka's default (the record's producer/broker timestamp), the stream time used for windowing is pulled from `Order.orderedDateTime()` itself (read as UTC). That makes "when did this happen" business time, not "when did it arrive". An order without that field gets the latest order time seen on its partition, or its Kafka timestamp if it is the first one there, and a `WARN` in the log says so.
+2. ***`filter(OrdersTopology::isUsable)`*** — skips an order that is `null` or has no `locationId`, `finalAmount` or `orderType`, with a `WARN` in the log. Such an order can't be added to any total. Without the filter, a missing store or amount would stop the whole application ([§8](#8-error-handling-three-handlers-for-three-failure-modes)).
+3. ***`selectKey((key, order) -> order.locationId())`*** — re-keys every order by store location. This is a ***repartition***: Kafka Streams writes the re-keyed records to an internal repartition topic and re-reads them, because `groupByKey` and the join require records with the same key on the same partition.
+4. ***Consume `stores`*** as a [`KTable<String, Store>`][KTable] — the current-state view of each store — with a debug `peek()` on its stream representation. It feeds the join (§7). Its state store has a fixed name (`STORES_TABLE`): a generated name contains the step's number in the topology, so adding a step would rename the store, and the table would start empty.
+5. ***`split(...).branch(...).branch(...).noDefaultBranch()`*** — one `KStream` becomes two named branches, `split-general` and `split-restaurant`, by `order.orderType()`. `noDefaultBranch()` would silently drop an order that fits neither, but the filter has already removed orders without a type.
+6. ***`aggregateOrdersCountAndRevenue(...)`*** is called once per branch and builds five stores per order type:
    - `groupByKey()` — required before any aggregation.
    - `.count()` → `<type>_orders_count` — running count per store.
    - `.aggregate(TotalRevenue::new, updateRunningRevenue)` → `<type>_orders_revenue` — folds `order.finalAmount()` into a running `TotalRevenue(locationId, runningOrderCount, runningRevenue)`.
@@ -175,14 +175,17 @@ revenueTable.join(storesTable, TotalRevenueWithAddress::new,
 <a id="8-error-handling-three-handlers-for-three-failure-modes"></a>
 ## <span style="color:hsl(174,80%,58%)">8. ⚠️ <a name="h-08-error-handling-three-handlers-for-three-failure-modes"><img src="images/icons/heading/README/08-error-handling-three-handlers-for-three-failure-modes.svg" height="36" align="middle" alt="Error handling: three handlers for three failure modes"></a></span>
 
-Kafka Streams distinguishes deserialization errors, in-topology processing errors, and serialization errors — each has its own pluggable handler, configured in `OrdersStreamsConfiguration`:
+A record can fail in three places: when it is read, while it is processed, and when a result is written. Kafka Streams has a separate handler for each, and `OrdersStreamsConfiguration` registers all three:
 
-| Failure mode | Handler | Configured behavior |
+| What fails | Handler | What happens |
 |---|---|---|
-| A record fails to ***deserialize*** off `orders`/`stores` (bad bytes for the configured [`Serde`][Serde]) | [`RecoveringDeserializationExceptionHandler`][RecoveringDeserializationExceptionHandler] (Spring Kafka), delegating to a `logAndSkipRecoverer` lambda | Logs the record and exception, then skips it — the topology keeps running |
-| Also present: `StreamsDeserializationErrorHandler` (a plain Kafka Streams [`DeserializationExceptionHandler`][DeserializationExceptionHandler]) | Counts errors via an [`AtomicInteger`][AtomicInteger]; returns `resume()` for the first 10 errors, then `fail()`; ***not registered*** — swap it in via `DESERIALIZATION_EXCEPTION_HANDLER_CLASS_CONFIG` to try it | A circuit-breaker-style variant: tolerate a bounded number of bad records, but stop tolerating a flood of them |
-| A record fails during ***topology processing*** (uncaught exception in a stream operator) | `StreamsProcessorCustomErrorHandler` ([`StreamsUncaughtExceptionHandler`][StreamsUncaughtExceptionHandler], registered via [`StreamsBuilderFactoryBeanConfigurer`][StreamsBuilderFactoryBeanConfigurer] — the Decorator pattern noted in the root README) | If the exception is a [`StreamsException`][StreamsException] whose cause's message is exactly `"Transient Error"`, returns `REPLACE_THREAD` (Kafka Streams replaces the dead stream thread); any other exception returns `SHUTDOWN_APPLICATION` |
-| A record fails to ***serialize*** or ***send*** to an output/changelog topic | `StreamsSerializationExceptionHandler` ([`ProductionExceptionHandler`][ProductionExceptionHandler], registered as `production.exception.handler`) | Always `RESUME` — logs and drops the record rather than killing the producer |
+| ***Reading***: the bytes on `orders` or `stores` are not valid JSON for the [`Serde`][Serde] | [`RecoveringDeserializationExceptionHandler`][RecoveringDeserializationExceptionHandler] (Spring Kafka) with the `logAndSkipRecoverer` lambda | logs the record and skips it |
+| ***Processing***: an exception inside the topology | `StreamsProcessorCustomErrorHandler` ([`StreamsUncaughtExceptionHandler`][StreamsUncaughtExceptionHandler], set through [`StreamsBuilderFactoryBeanConfigurer`][StreamsBuilderFactoryBeanConfigurer]) | shuts the application down (`SHUTDOWN_APPLICATION`). Only a [`StreamsException`][StreamsException] whose cause says exactly `"Transient Error"` replaces the thread instead (`REPLACE_THREAD`) |
+| ***Writing***: a result can't be serialized or sent | `StreamsSerializationExceptionHandler` ([`ProductionExceptionHandler`][ProductionExceptionHandler]) | logs it, drops it and carries on (`RESUME`) |
+
+The second row is the dangerous one. The failing record isn't marked as processed, so after a restart the application reads it again and stops again. That is why the topology filters out orders it can't use before they reach an aggregation ([§4](#4-the-topology-end-to-end), step 2).
+
+There is also `StreamsDeserializationErrorHandler`, a plain Kafka Streams [`DeserializationExceptionHandler`][DeserializationExceptionHandler] that is ***not registered***. It shows another policy for reading errors: skip the first 10 bad records, then stop, because a flood of them means something is really wrong. To try it, set it as `DESERIALIZATION_EXCEPTION_HANDLER_CLASS_CONFIG`.
 
 Note what this module does ***not*** do: unlike `events-consumer-a` / `-b` in `kafka-core` (which route unrecoverable records to `library-events.DLT`), no handler here publishes failed records to a dead-letter topic — every failure path is ***log-and-skip*** (or, for uncaught processing exceptions, possibly an application shutdown). For replay-able failed records, a [`DeadLetterPublishingRecoverer`][DeadLetterPublishingRecoverer]-equivalent for the Streams handlers would be the natural extension — see [`kafka-core/README.md`](../kafka-core/README.md) for the consumer-side version.
 
@@ -217,7 +220,7 @@ Spring's [`StreamsBuilderFactoryBean`][StreamsBuilderFactoryBean] exposes the ru
 | `KafkaStreams` not created | `503` |
 
 - ***Every store iterator is closed.*** `store.all()` / `fetchAll()` return a `KeyValueIterator` over native RocksDB memory; `OrderStoreService.collect()` drains it inside try-with-resources. (An earlier version wrapped it in a Java `Stream` with `onClose()` and never closed the stream, leaking one RocksDB iterator per request.)
-- ***Strategy dispatch*** — `storeName(type, generalStore, restaurantStore)` picks the physical store from the `orderType`, so `OrdersController` never knows store names.
+- ***One place knows the store names*** — `storeName(type, generalStore, restaurantStore)` picks the physical store from the `orderType`, so `OrdersController` never knows store names.
 - ***Local state only.*** With more than one instance of `orders-streams-app`, each owns a subset of the partitions, and a query for a `locationId` owned by another instance finds nothing here. A full interactive-query deployment adds `application.server` plus `KafkaStreams.queryMetadataForKey()` to find the owning instance and forward the request (the `HostInfoDTO` record in `orders-domain` is a placeholder for that); it isn't implemented.
 
 ---
@@ -229,7 +232,7 @@ One default `application.yml`, no profiles:
 
 | Property | Value | Notes |
 |---|---|---|
-| `spring.kafka.streams.bootstrap-servers` | `${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}` | any broker of the kafka-core cluster |
+| `spring.kafka.bootstrap-servers` | `${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}` | any broker of the kafka-core cluster; `spring.kafka.streams.bootstrap-servers` points to the same value, so the topology and the admin client that creates the topics can't end up on different clusters |
 | `spring.kafka.security.protocol`, `spring.kafka.ssl.trust-store-*`, `spring.kafka.properties.sasl.*` | `SASL_SSL`, `../../kafka-core/certs/kafka.truststore.p12`, `SCRAM-SHA-512` as `orders-streams` | the kafka-core host listener ([kafka-core §11](../kafka-core/README.md#11-security-sasl-scram-over-tls)); `OrdersStreamsConfiguration` copies them into its Streams config. Env `KAFKA_USERNAME`, `KAFKA_PASSWORD`, `KAFKA_TRUSTSTORE` |
 | `spring.kafka.streams.application-id` | `orders-kafka-streams` | consumer group + prefix of internal topics |
 | `spring.kafka.streams.state-dir` | unset (→ `<tmp>/kafka-streams`) | where RocksDB keeps the stores |
@@ -250,7 +253,7 @@ docker compose up -d                                              # from repo ro
 mvn spring-boot:run -pl kafka-stream/orders-streams-app            # port 8082
 ```
 
-Feed it sample data with the test-scoped mock producers (`OrdersMockDataProducer`, `StoresMockDataProducer` under `src/test/java`, run their `main()`), or produce manually — the `stores` key and the order's `locationId` must match:
+Feed it sample data with the two mock producers under `src/test/java`: run the `main()` of `StoresMockDataProducer`, then of `OrdersMockDataProducer`, with `orders-streams-app` as the working directory. They log in to the cluster with the same settings and environment variables as the app. Or produce manually — the `stores` key and the order's `locationId` must match:
 
 ```bash
 docker exec -i kafka-core-kafka-1 kafka-console-producer --bootstrap-server kafka-1:29092 --topic stores \
@@ -281,31 +284,30 @@ This module's [`insomnia-collection.json`](insomnia-collection.json) has all of 
 ## <span style="color:hsl(165,80%,58%)">12. 🧪 <a name="h-12-tests"><img src="images/icons/heading/README/12-tests.svg" height="36" align="middle" alt="Tests"></a></span>
 
 ```bash
-mvn test -pl kafka-stream/orders-streams-app        # 21 tests, no Docker
+mvn test -pl kafka-stream/orders-streams-app        # 25 tests, no Docker
 ```
 
-- ***`OrdersTopologyTest`*** (9) — [`TopologyTestDriver`][TopologyTestDriver], no broker, no Spring: counts and revenue per type and store; accumulation across orders for the same store (`count()`/`aggregate()`, not last-value-wins); ***windowed count*** (orders at `:01` and `:29` share a window, `:31` starts the next); ***windowed revenue***; ***window retention*** (a window is still there after 30 minutes of stream time — the 40 s default would have dropped it); ***the join*** (a store with a `stores` record gets a joined row with its city, one without gets none).
+- ***`OrdersTopologyTest`*** (11) — [`TopologyTestDriver`][TopologyTestDriver], no broker, no Spring: counts and revenue per type and store; accumulation across orders for the same store (`count()`/`aggregate()`, not last-value-wins); ***windowed count*** (orders at `:01` and `:29` share a window, `:31` starts the next); ***windowed revenue***; ***window retention*** (a window is still there after 30 minutes of stream time — the 40 s default would have dropped it); ***the join*** (a store with a `stores` record gets a joined row with its city, one without gets none); an unusable order is skipped and the next one still counts; an order without a time counts too, even as the first record.
 - ***`OrdersControllerTest`*** (7) — MockMvc against a mocked `OrderStoreService`: routing, `404` for an unknown store, `400` problem detail for an unknown type, ***`503`*** for `InvalidStateStoreException`, `from_time`/`to_time` binding, `400` for a bad date-time.
 - ***`OrdersTopologyIntegrationTest`*** (2) — [`@EmbeddedKafka`][EmbeddedKafka] and the real Spring-managed [`StreamsBuilderFactoryBean`][StreamsBuilderFactoryBean]: counts and revenue, and ***windows and the join queried through `OrderStoreService`***. Each test context gets its own `state.dir`, because every context (`@DirtiesContext`) also gets a new embedded broker.
-- ***`OrdersStreamsConfigurationTest`*** (3) — the exception handlers are registered; the Streams producer resolves `compression.type=zstd`; a serialization failure is skipped, not fatal.
+- ***`OrdersStreamsConfigurationTest`*** (5) — the exception handlers are registered; the TLS and login settings reach Kafka Streams; the Streams producer resolves `compression.type=zstd`; a serialization failure is skipped, not fatal.
 
 <!-- Library classes mentioned above, linked to their source at the versions this project builds with. -->
 
-[AtomicInteger]: https://github.com/openjdk/jdk/blob/jdk-27-ga/src/java.base/share/classes/java/util/concurrent/atomic/AtomicInteger.java
 [BigDecimal]: https://github.com/openjdk/jdk/blob/jdk-27-ga/src/java.base/share/classes/java/math/BigDecimal.java
-[DeadLetterPublishingRecoverer]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/listener/DeadLetterPublishingRecoverer.java
-[DeserializationExceptionHandler]: https://github.com/apache/kafka/blob/4.2.1/streams/src/main/java/org/apache/kafka/streams/errors/DeserializationExceptionHandler.java
-[EmbeddedKafka]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka-test/src/main/java/org/springframework/kafka/test/context/EmbeddedKafka.java
-[EnableKafkaStreams]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/annotation/EnableKafkaStreams.java
-[KafkaStreams]: https://github.com/apache/kafka/blob/4.2.1/streams/src/main/java/org/apache/kafka/streams/KafkaStreams.java
-[KStream]: https://github.com/apache/kafka/blob/4.2.1/streams/src/main/java/org/apache/kafka/streams/kstream/KStream.java
-[KTable]: https://github.com/apache/kafka/blob/4.2.1/streams/src/main/java/org/apache/kafka/streams/kstream/KTable.java
+[DeadLetterPublishingRecoverer]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/listener/DeadLetterPublishingRecoverer.java
+[DeserializationExceptionHandler]: https://github.com/apache/kafka/blob/4.2.2/streams/src/main/java/org/apache/kafka/streams/errors/DeserializationExceptionHandler.java
+[EmbeddedKafka]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka-test/src/main/java/org/springframework/kafka/test/context/EmbeddedKafka.java
+[EnableKafkaStreams]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/annotation/EnableKafkaStreams.java
+[KafkaStreams]: https://github.com/apache/kafka/blob/4.2.2/streams/src/main/java/org/apache/kafka/streams/KafkaStreams.java
+[KStream]: https://github.com/apache/kafka/blob/4.2.2/streams/src/main/java/org/apache/kafka/streams/kstream/KStream.java
+[KTable]: https://github.com/apache/kafka/blob/4.2.2/streams/src/main/java/org/apache/kafka/streams/kstream/KTable.java
 [Long]: https://github.com/openjdk/jdk/blob/jdk-27-ga/src/java.base/share/classes/java/lang/Long.java
-[ProductionExceptionHandler]: https://github.com/apache/kafka/blob/4.2.1/streams/src/main/java/org/apache/kafka/streams/errors/ProductionExceptionHandler.java
-[RecoveringDeserializationExceptionHandler]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/streams/RecoveringDeserializationExceptionHandler.java
-[Serde]: https://github.com/apache/kafka/blob/4.2.1/clients/src/main/java/org/apache/kafka/common/serialization/Serde.java
-[StreamsBuilderFactoryBean]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/config/StreamsBuilderFactoryBean.java
-[StreamsBuilderFactoryBeanConfigurer]: https://github.com/spring-projects/spring-kafka/blob/v4.1.1/spring-kafka/src/main/java/org/springframework/kafka/config/StreamsBuilderFactoryBeanConfigurer.java
-[StreamsException]: https://github.com/apache/kafka/blob/4.2.1/streams/src/main/java/org/apache/kafka/streams/errors/StreamsException.java
-[StreamsUncaughtExceptionHandler]: https://github.com/apache/kafka/blob/4.2.1/streams/src/main/java/org/apache/kafka/streams/errors/StreamsUncaughtExceptionHandler.java
-[TopologyTestDriver]: https://github.com/apache/kafka/blob/4.2.1/streams/test-utils/src/main/java/org/apache/kafka/streams/TopologyTestDriver.java
+[ProductionExceptionHandler]: https://github.com/apache/kafka/blob/4.2.2/streams/src/main/java/org/apache/kafka/streams/errors/ProductionExceptionHandler.java
+[RecoveringDeserializationExceptionHandler]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/streams/RecoveringDeserializationExceptionHandler.java
+[Serde]: https://github.com/apache/kafka/blob/4.2.2/clients/src/main/java/org/apache/kafka/common/serialization/Serde.java
+[StreamsBuilderFactoryBean]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/config/StreamsBuilderFactoryBean.java
+[StreamsBuilderFactoryBeanConfigurer]: https://github.com/spring-projects/spring-kafka/blob/v4.1.2/spring-kafka/src/main/java/org/springframework/kafka/config/StreamsBuilderFactoryBeanConfigurer.java
+[StreamsException]: https://github.com/apache/kafka/blob/4.2.2/streams/src/main/java/org/apache/kafka/streams/errors/StreamsException.java
+[StreamsUncaughtExceptionHandler]: https://github.com/apache/kafka/blob/4.2.2/streams/src/main/java/org/apache/kafka/streams/errors/StreamsUncaughtExceptionHandler.java
+[TopologyTestDriver]: https://github.com/apache/kafka/blob/4.2.2/streams/test-utils/src/main/java/org/apache/kafka/streams/TopologyTestDriver.java

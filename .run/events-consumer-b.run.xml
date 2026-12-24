@@ -1,0 +1,12 @@
+<component name="ProjectRunConfigurationManager">
+  <!-- Working directory = module dir: application.yml's default truststore path ../certs/kafka.truststore.p12 is relative to it -->
+  <configuration default="false" name="events-consumer-b" type="SpringBootApplicationConfigurationType" factoryName="Spring Boot">
+    <option name="FRAME_DEACTIVATION_UPDATE_POLICY" value="UpdateClassesAndResources" />
+    <module name="events-consumer-b" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="com.learnkafka.EventsConsumerApplication" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/kafka-core/events-consumer-b" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

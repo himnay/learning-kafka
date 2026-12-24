@@ -1,10 +1,9 @@
 package com.learnkafka.consumer;
 
 import com.learnkafka.avro.LibraryEventAvro;
-
+import com.learnkafka.config.LibraryEventsConsumerConfig;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import com.learnkafka.config.LibraryEventsConsumerConfig;
 import org.springframework.context.annotation.Profile;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.listener.AcknowledgingMessageListener;
@@ -16,6 +15,9 @@ import org.springframework.stereotype.Component;
  * Activated only under the "manual-offset" Spring profile, which also switches the default
  * {@link LibraryEventsConsumer} off; it listens through the manual-ack container factory, so the
  * offset is committed only when {@code acknowledge()} is called.
+ *
+ * It only logs. It joins the SAME consumer group as the default listener, so records it acknowledges
+ * are never written to the database. Run it only where losing them does not matter.
  */
 @Slf4j
 @Component

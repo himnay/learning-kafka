@@ -56,7 +56,7 @@ class LibraryEventsConsumerContainerTest {
     @Container
     static final ConfluentKafkaContainer KAFKA = new ConfluentKafkaContainer(
             DockerImageName.parse("confluentinc/cp-kafka:8.3.2"))
-            // listener runs with concurrency 3; auto-created topics must have 3 partitions
+            // auto-created topics get 3 partitions, like library-events in the real cluster
             .withEnv("KAFKA_NUM_PARTITIONS", "3");
 
     @DynamicPropertySource

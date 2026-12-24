@@ -43,6 +43,9 @@ public class ReplayController {
     /** POST /v1/library-events/replay?partition=0&offset=5 */
     @PostMapping(params = {"partition", "offset"})
     public ResponseEntity<Map<String, Object>> replay(@RequestParam int partition, @RequestParam long offset) {
+        if (offset < 0) {   // the seek runs later, on the consumer thread, where it would throw
+            return ResponseEntity.badRequest().body(Map.of("app", appName, "error", "offset must not be negative"));
+        }
         if (!libraryEventsConsumer.replay(partition, offset)) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                     "app", appName, "error", "partition " + partition + " is not assigned to this app",
