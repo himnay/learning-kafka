@@ -5,3 +5,5 @@ spring:
     # Tests run against plaintext embedded / Testcontainers brokers, not the SASL_SSL host listener
     security:
       protocol: PLAINTEXT
+
+LOG_DIR: target/logs   # test logs don't belong in Splunk

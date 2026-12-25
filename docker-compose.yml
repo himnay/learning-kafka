@@ -45,5 +45,23 @@ services:
       - grafana-storage:/var/lib/grafana
     restart: unless-stopped
 
+  # ── Splunk: collects the logs in ./logs ── docker compose up -d splunk
+  # http://localhost:8000 (admin / observability), first search: index=services
+  splunk:
+    image: splunk/splunk:10.9.0
+    container_name: learning-kafka-splunk
+    platform: linux/amd64                  # there is no image for ARM
+    profiles: [splunk]                     # needs much memory, so a plain "docker compose up" leaves it out
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      # Splunk starts only when you have accepted its terms: copy .env.example to .env
+      SPLUNK_START_ARGS: ${SPLUNK_START_ARGS:-}
+      SPLUNK_GENERAL_TERMS: ${SPLUNK_GENERAL_TERMS:-}
+      SPLUNK_PASSWORD: observability       # local demo only
+    volumes:
+      - ./splunk/default.yml:/tmp/defaults/default.yml:ro
+      - ./logs:/logs:ro                    # the applications write here, Splunk only reads
+
 volumes:
   grafana-storage:

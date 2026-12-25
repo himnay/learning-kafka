@@ -13,4 +13,8 @@ target/
 .mvn/wrapper/maven-wrapper.jar
 
 # Logback file appender output (kafka-core apps)
-logs/
+
+# logs of the applications, and the accepted Splunk terms
+**/logs/*
+!/logs/.gitkeep
+/.env

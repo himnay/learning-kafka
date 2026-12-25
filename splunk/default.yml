@@ -1,0 +1,34 @@
+# The Splunk container writes these settings into its .conf files at the start.
+splunk:
+  conf:
+    # the place where the logs are stored; search it with index=services
+    - key: indexes
+      value:
+        directory: /opt/splunk/etc/system/local
+        content:
+          services:
+            homePath: $SPLUNK_DB/services/db
+            coldPath: $SPLUNK_DB/services/colddb
+            thawedPath: $SPLUNK_DB/services/thaweddb
+
+    # the files to read: logs/events-consumer-a.log and so on
+    - key: inputs
+      value:
+        directory: /opt/splunk/etc/system/local
+        content:
+          monitor:///logs/*.log:
+            index: services
+            sourcetype: spring_json
+
+    # how to read the logs
+    - key: props
+      value:
+        directory: /opt/splunk/etc/system/local
+        content:
+          spring_json:
+            SHOULD_LINEMERGE: "false"          # one line is one event, also with a stack trace
+            LINE_BREAKER: ([\r\n]+)
+            TRUNCATE: 100000
+            TIME_PREFIX: '"@timestamp":"'
+            MAX_TIMESTAMP_LOOKAHEAD: 40
+            KV_MODE: json                      # every JSON field becomes a field in the search

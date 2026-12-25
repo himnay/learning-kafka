@@ -106,3 +106,9 @@ app:
     max-run: 1m         # a single drain run never drains longer than this
 
 # Logging: see logback-spring.xml
+
+logging:
+  structured:
+    json:
+      add:
+        service: ${spring.application.name}   # to search by application in Splunk

@@ -382,6 +382,22 @@ Every panel query was checked against live Prometheus data. The dashboard is a J
 
 Each module has its own Insomnia collection — import either or both: [`kafka-core/insomnia-collection.json`](kafka-core/insomnia-collection.json) (library events, coffee orders, key routing, replay, Schema Registry, Kafka Connect, actuator) and [`kafka-stream/insomnia-collection.json`](kafka-stream/insomnia-collection.json) (Streams queries incl. windows and the stores join, actuator).
 
+<a id="logs-in-splunk"></a>
+### <span style="color:hsl(100,80%,45%)">Logs in Splunk</span>
+
+Every application writes its log to the console as text, and as JSON to its own file in the folder `logs`, for example `logs/events-consumer-a.log`. Splunk can collect these files and make them searchable. The code doesn't know about Splunk.
+
+Splunk starts only when you accept its [General Terms](https://www.splunk.com/en_us/legal/splunk-general-terms.html). If you do, copy `.env.example` to `.env` and remove the `#` before the two settings. Then:
+
+```bash
+docker compose up -d splunk        # the first start takes a minute or two
+docker compose rm -sfv splunk      # stop it and delete what it has collected
+```
+
+Open http://localhost:8000 (`admin` / `observability`), choose "Search & Reporting" and search for `index=services`, or for one application with `index=services service=events-consumer-a`. `index=services level=ERROR` shows only the errors.
+
+Splunk reads the folder `logs` of this repo. `mvn spring-boot:run` always writes there; in all other cases, start the applications in the main folder of the repo, or set `LOG_DIR`. All `learning-*` projects use port 8000 for Splunk, so run it for one project at a time. [learning-observability](https://github.com/himnay/learning-observability#9-logs-in-splunk) explains how it works, and how it is done in production.
+
 ---
 
 <a id="running-tests"></a>

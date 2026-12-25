@@ -789,7 +789,7 @@ spring:
 ***Logging*** — Spring Boot logs through ***Logback***; each app has a `logback-spring.xml`:
 
 - ***Console*** — Spring Boot's coloured default pattern.
-- ***File*** — `logs/<app-name>.log` (directory from `LOG_DIR`, default `logs/` in the working directory, git-ignored), rolled daily or at 10 MB, gzipped, kept 7 days / 200 MB.
+- ***File*** — `logs/<app-name>.log` as JSON, for Splunk (directory from `LOG_DIR`, default `logs/` in the working directory, git-ignored), rolled daily or at 10 MB, gzipped, kept 7 days / 200 MB.
 - ***Levels*** — `com.learnkafka` at `DEBUG`; Kafka's `AbstractConfig` and Confluent's serializer config dumps (the long "ConsumerConfig values: ..." blocks printed on every client start) at `WARN`.
 - `<springProperty>` reads `spring.application.name`, so each app's file and log lines carry its own name.
 

@@ -10,3 +10,5 @@ app:
     # The Testcontainers database has no Debezium replication slot: warn instead of refusing to start.
     # OutboxCaptureCheckIntegrationTest checks the refusing path itself.
     require-outbox-slot: false
+
+LOG_DIR: target/logs   # test logs don't belong in Splunk
