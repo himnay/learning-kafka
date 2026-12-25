@@ -1,6 +1,6 @@
 flowchart TD
-    C([HTTP client]) -->|POST /v1/coffee-orders| P[events-producer]
-    P -->|one DB transaction:<br/>INSERT coffee_order<br/>INSERT + DELETE outbox_event| DB[(PostgreSQL<br/>schema coffee)]
-    DB -->|WAL, logical decoding<br/>pgoutput| D[Debezium PostgresConnector<br/>+ Outbox EventRouter<br/>in Kafka Connect]
-    D -->|key = order id<br/>partition = partition_no<br/>value = Avro bytes as stored| T[(coffee-orders)]
-    T --> CA[events-consumer-a/-b<br/>unchanged]
+    C([HTTP client]) -->|"1. POST /v1/coffee-orders"| P[events-producer]
+    P -->|"2. one DB transaction:<br/>INSERT coffee_order<br/>INSERT + DELETE outbox_event"| DB[(PostgreSQL<br/>schema coffee)]
+    DB -->|"3. WAL, logical decoding<br/>pgoutput"| D[Debezium PostgresConnector<br/>+ Outbox EventRouter<br/>in Kafka Connect]
+    D -->|"4. key = order id<br/>partition = partition_no<br/>value = Avro bytes as stored"| T[(coffee-orders)]
+    T -->|"5"| CA[events-consumer-a/-b<br/>unchanged]

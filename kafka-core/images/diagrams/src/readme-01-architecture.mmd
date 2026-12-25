@@ -1,10 +1,10 @@
 flowchart LR
-    Client([HTTP client]) -->|POST/PUT /v1/libraryevent<br/>POST /v1/coffee-orders<br/>POST /v1/key-routing| P[events-producer<br/>:8080]
-    P -.->|register / look up schema| SR[(Schema Registry<br/>:8085)]
-    P -->|Avro, idempotent<br/>acks=all| T
-    P -->|coffee order + outbox row<br/>one DB transaction| PG[(PostgreSQL<br/>library)]
-    PG -.->|Debezium outbox<br/>Kafka Connect| CO
-    P -->|String, routed by<br/>key substring| KR
+    Client([HTTP client]) -->|"1. POST/PUT /v1/libraryevent<br/>POST /v1/coffee-orders<br/>POST /v1/key-routing"| P[events-producer<br/>:8080]
+    P -.->|"register / look up schema"| SR[(Schema Registry<br/>:8085)]
+    P -->|"2. Avro, idempotent<br/>acks=all"| T
+    P -->|"2. coffee order + outbox row<br/>one DB transaction"| PG[(PostgreSQL<br/>library)]
+    PG -.->|"3. Debezium outbox<br/>Kafka Connect"| CO
+    P -->|"2. String, routed by<br/>key substring"| KR
 
     subgraph K[Kafka cluster — 3 brokers, KRaft]
         T[(library-events<br/>P0 · P1 · P2 · RF=3)]
@@ -13,13 +13,13 @@ flowchart LR
         KR[(key-routing)]
     end
 
-    T -->|P0, P1| A[events-consumer-a<br/>:8081]
-    T -->|P2| B[events-consumer-b<br/>:8086]
-    CO -->|coffee-orders-listener-group<br/>+ coffee-baristas share group| A & B
-    A & B -.->|failed coffee orders| RT[(coffee-orders-retry-0/1/2<br/>→ coffee-orders-dlt)]
-    A & B -->|latest state per id<br/>in the Kafka transaction| ST[(library-book-state<br/>compacted)]
-    A & B -.->|fetch schema by id| SR
-    A & B -->|JPA + processed_event<br/>one DB transaction| PG[(PostgreSQL<br/>library)]
-    A & B -.->|non-recoverable| DLT
-    T -->|own consumer group| KC[Kafka Connect<br/>JDBC sink :8083]
-    KC -->|upsert by topic/partition/offset| PG
+    T -->|"3. P0, P1"| A[events-consumer-a<br/>:8081]
+    T -->|"3. P2"| B[events-consumer-b<br/>:8086]
+    CO -->|"4. coffee-orders-listener-group<br/>+ coffee-baristas share group"| A & B
+    A & B -.->|"5. failed coffee orders"| RT[(coffee-orders-retry-0/1/2<br/>→ coffee-orders-dlt)]
+    A & B -->|"5. latest state per id<br/>in the Kafka transaction"| ST[(library-book-state<br/>compacted)]
+    A & B -.->|"fetch schema by id"| SR
+    A & B -->|"5. JPA + processed_event<br/>one DB transaction"| PG[(PostgreSQL<br/>library)]
+    A & B -.->|"5. non-recoverable"| DLT
+    T -->|"3. own consumer group"| KC[Kafka Connect<br/>JDBC sink :8083]
+    KC -->|"4. upsert by topic/partition/offset"| PG

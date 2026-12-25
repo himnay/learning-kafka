@@ -329,7 +329,7 @@ The partition is *not* blocked forever by a poison message, which is the whole p
 
 A transient failure (the database or Schema Registry is down) is worth retrying later, but not by holding the record in the app (a restart would start the wait again) and not by re-publishing it to `library-events` (that loops forever and loses the headers). It moves to ***`library-events.retry`*** at once, and a ***scheduled job*** retries it:
 
-<img src="images/diagrams/readme-03-retry-topic-and-the-scheduled-drain.jpg" width="455" alt="Retry topic and the scheduled drain">
+<img src="images/diagrams/readme-03-retry-topic-and-the-scheduled-drain.jpg" width="486" alt="Retry topic and the scheduled drain">
 
 | Header | Meaning |
 |---|---|

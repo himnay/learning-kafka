@@ -1,3 +1,3 @@
 flowchart TD
-    S["kafkaTemplate.send()"] --> I["ProducerInterceptor.onSend<br/>(optional)"] --> SE["key + value<br/>serializer"] --> PA[partitioner] --> RA["RecordAccumulator<br/>one batch per partition"]
-    RA -->|"batch.size full<br/>or linger.ms up"| SN["Sender I/O thread<br/>one ProduceRequest per broker"] --> B[(partition leaders)]
+    S["kafkaTemplate.send()"] -->|"1"| I["ProducerInterceptor.onSend<br/>(optional)"] -->|"2"| SE["key + value<br/>serializer"] -->|"3"| PA[partitioner] -->|"4"| RA["RecordAccumulator<br/>one batch per partition"]
+    RA -->|"5. batch.size full<br/>or linger.ms up"| SN["Sender I/O thread<br/>one ProduceRequest per broker"] -->|"6"| B[(partition leaders)]

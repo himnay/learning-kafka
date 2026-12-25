@@ -1,8 +1,8 @@
 flowchart TD
-    M[(library-events)] --> L[main listener<br/>3 in-place attempts]
-    L -->|database or registry<br/>unavailable| R[(library-events.retry<br/>retry-attempt: 1)]
-    L -->|anything else| D[(library-events.DLT)]
-    R --> J[RetryTopicDrainer<br/>every app.retry.interval]
-    J -->|still recoverable,<br/>attempts left| R
-    J -->|out of attempts /<br/>not recoverable| D
-    J -->|success| DB[(PostgreSQL)]
+    M[(library-events)] -->|"1"| L[main listener<br/>3 in-place attempts]
+    L -->|"2. database or registry<br/>unavailable"| R[(library-events.retry<br/>retry-attempt: 1)]
+    L -->|"2. anything else"| D[(library-events.DLT)]
+    R -->|"3"| J[RetryTopicDrainer<br/>every app.retry.interval]
+    J -->|"4. still recoverable,<br/>attempts left"| R
+    J -->|"4. out of attempts /<br/>not recoverable"| D
+    J -->|"4. success"| DB[(PostgreSQL)]

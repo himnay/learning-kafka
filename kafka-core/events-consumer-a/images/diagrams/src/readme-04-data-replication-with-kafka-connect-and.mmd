@@ -1,7 +1,7 @@
 flowchart TD
-    P[events-producer] -->|Avro| T[(library-events)]
-    T -->|library-events-listener-group| C[consumer-a / consumer-b]
-    T -->|connect-library-events-jdbc-sink| KC[JDBC sink connector]
-    C -->|business tables + processed_event| PG[(PostgreSQL)]
-    KC -->|events| PG
-    PG --> R{{reconciliation.sql<br/>events ⟷ processed_event}}
+    P[events-producer] -->|"1. Avro"| T[(library-events)]
+    T -->|"2. library-events-listener-group"| C[consumer-a / consumer-b]
+    T -->|"2. connect-library-events-jdbc-sink"| KC[JDBC sink connector]
+    C -->|"3. business tables + processed_event"| PG[(PostgreSQL)]
+    KC -->|"3. events"| PG
+    PG -->|"4"| R{{reconciliation.sql<br/>events ⟷ processed_event}}
