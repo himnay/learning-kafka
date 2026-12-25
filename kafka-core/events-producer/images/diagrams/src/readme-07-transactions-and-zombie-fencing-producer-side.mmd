@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant P as Producer
+    participant TC as Transaction coordinator
+    participant L as Partition leaders
+    P->>TC: InitProducerId(transactional.id) → PID, epoch + 1, old open txn aborted
+    Note over P: beginTransaction() is local
+    P->>TC: AddPartitionsToTxn (each new partition)
+    P->>L: Produce, tagged with PID + epoch
+    P->>TC: EndTxn(commit)
+    TC->>TC: PrepareCommit in __transaction_state (the decision)
+    TC->>L: COMMIT marker into every involved partition
+    TC->>TC: CompleteCommit
+    Note over P,L: abort works the same way, with ABORT markers:<br/>read_committed consumers skip those records

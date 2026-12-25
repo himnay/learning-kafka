@@ -1,0 +1,20 @@
+classDiagram
+    class BaseEvent {
+        <<interface>>
+        +metadata() EventMetadata
+        +eventId() UUID
+        +eventType() String
+        +occurredAt() Instant
+    }
+    class EventMetadata {
+        <<record>>
+        eventId · eventType · eventVersion · occurredAt · source · correlationId
+        +newEvent(type, source, correlationId)$
+        +toAvro() EventMetadataAvro
+        +fromAvro(EventMetadataAvro)$
+        +of(Object event)$ Optional
+    }
+    BaseEvent <|.. LibraryEvent : producer (REST + event)
+    BaseEvent <|.. CoffeeOrderEvent : producer
+    BaseEvent <|.. ReceivedEvent : consumer (any Avro event)
+    BaseEvent --> EventMetadata

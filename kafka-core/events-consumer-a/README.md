@@ -129,20 +129,7 @@ public void onMessage(ConsumerRecord<String, CoffeeOrder> record) { ... }
 
 The record doesn't carry its schema, only the schema's id. Both sides ask Schema Registry once per schema and remember the answer:
 
-```mermaid
-sequenceDiagram
-    participant P as events-producer
-    participant SR as Schema Registry
-    participant T as library-events
-    participant C as consumer-a / -b
-    P->>SR: first send only: register this schema
-    SR-->>P: schema id
-    P->>T: record = magic byte + schema id + Avro bytes
-    T->>C: the same bytes
-    C->>SR: first time only: which schema has this id?
-    SR-->>C: the schema it was written with
-    Note over C: decodes the bytes into a LibraryEventAvro,<br/>then calls the listener
-```
+<img src="images/diagrams/readme-01-message-flow-with-schema-registry.jpg" width="1000" alt="Message flow with Schema Registry">
 
 The coffee flow differs on the producer side: `CoffeeOrderService` serializes the `CoffeeOrder` (subject `coffee-orders-value`) into the outbox row and Debezium publishes those bytes ([events-producer §8](../events-producer/README.md#8-transactional-outbox-for-coffee-orders-debezium)); `CoffeeOrdersConsumer` then reads them like any Avro record (without the database and transaction steps).
 
@@ -235,23 +222,7 @@ factory.setAfterRollbackProcessor(afterRollbackProcessor());
 
 ***What happens for each record:***
 
-```mermaid
-sequenceDiagram
-    participant C as Listener container
-    participant K as Kafka (transaction coordinator)
-    participant S as LibraryEventsService
-    participant DB as PostgreSQL
-
-    C->>K: beginTransaction()
-    C->>S: onMessage(record)
-    S->>DB: BEGIN
-    S->>DB: INSERT processed_event ... ON CONFLICT DO NOTHING
-    S->>DB: INSERT/UPDATE library_event, book
-    S->>DB: COMMIT
-    S-->>C: return
-    C->>K: sendOffsetsToTransaction(offset + 1)
-    C->>K: commitTransaction()
-```
+<img src="images/diagrams/readme-02-kafka-transactions.jpg" width="1000" alt="Kafka transactions">
 
 - ***Kafka side is atomic*** — the consumed offset and anything sent to Kafka while handling the record (state topic, retry-topic forward, DLT publish) commit together or not at all.
 - ***Database side is a separate transaction.*** Kafka cannot take part in a database transaction (there is no XA/2PC), so this is "best-effort one-phase commit": the database commits first, then Kafka.
@@ -358,16 +329,7 @@ The partition is *not* blocked forever by a poison message, which is the whole p
 
 A transient failure (the database or Schema Registry is down) is worth retrying later, but not by holding the record in the app (a restart would start the wait again) and not by re-publishing it to `library-events` (that loops forever and loses the headers). It moves to ***`library-events.retry`*** at once, and a ***scheduled job*** retries it:
 
-```mermaid
-flowchart LR
-    M[(library-events)] --> L[main listener<br/>3 in-place attempts]
-    L -->|database or registry<br/>unavailable| R[(library-events.retry<br/>retry-attempt: 1)]
-    L -->|anything else| D[(library-events.DLT)]
-    R --> J[RetryTopicDrainer<br/>every app.retry.interval]
-    J -->|still recoverable,<br/>attempts left| R
-    J -->|out of attempts /<br/>not recoverable| D
-    J -->|success| DB[(PostgreSQL)]
-```
+<img src="images/diagrams/readme-03-retry-topic-and-the-scheduled-drain.jpg" width="455" alt="Retry topic and the scheduled drain">
 
 | Header | Meaning |
 |---|---|
@@ -496,15 +458,7 @@ processed_at   TIMESTAMPTZ DEFAULT now()
 
 A ***Kafka Connect JDBC sink connector*** reads `library-events` and writes every record into a PostgreSQL table called `events`. (The same Connect worker also runs a Debezium ***source*** connector, the coffee-orders outbox — [events-producer §8](../events-producer/README.md#8-transactional-outbox-for-coffee-orders-debezium).) No Spring Boot service is involved — the connector is just configuration ([`connect/library-events-jdbc-sink.json`](../connect/library-events-jdbc-sink.json)). The table is a raw copy of ***what was sent***; the consumers' `processed_event` table records ***what was processed***. Comparing the two is reconciliation. Background: the wiki note *Kafka Connect* (connectors, workers, converters, SMTs, DLQ).
 
-```mermaid
-flowchart LR
-    P[events-producer] -->|Avro| T[(library-events)]
-    T -->|library-events-listener-group| C[consumer-a / consumer-b]
-    T -->|connect-library-events-jdbc-sink| KC[JDBC sink connector]
-    C -->|business tables + processed_event| PG[(PostgreSQL)]
-    KC -->|events| PG
-    PG --> R{{reconciliation.sql<br/>events ⟷ processed_event}}
-```
+<img src="images/diagrams/readme-04-data-replication-with-kafka-connect-and.jpg" width="526" alt="Data replication with Kafka Connect, and reconciliation">
 
 ***How it is wired***
 

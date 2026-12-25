@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant C as Client
+    participant Boot as Bootstrap broker<br/>(any of kafka-1/2/3)
+    participant L as Partition leader
+    C->>Boot: connect: TLS, then SCRAM login
+    C->>Boot: ApiVersionsRequest
+    Boot-->>C: ApiVersionsResponse (min/max version per request type)
+    C->>Boot: MetadataRequest (library-events)
+    Boot-->>C: MetadataResponse (all brokers, leader per partition)
+    Note over C: picks the leader for the target partition
+    C->>L: ProduceRequest (the actual batch)
+    L-->>C: ProduceResponse (base_offset, error_code)

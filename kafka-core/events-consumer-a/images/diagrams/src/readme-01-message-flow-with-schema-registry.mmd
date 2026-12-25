@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant P as events-producer
+    participant SR as Schema Registry
+    participant T as library-events
+    participant C as consumer-a / -b
+    P->>SR: first send only: register this schema
+    SR-->>P: schema id
+    P->>T: record = magic byte + schema id + Avro bytes
+    T->>C: the same bytes
+    C->>SR: first time only: which schema has this id?
+    SR-->>C: the schema it was written with
+    Note over C: decodes the bytes into a LibraryEventAvro,<br/>then calls the listener

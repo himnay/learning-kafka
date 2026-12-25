@@ -81,33 +81,7 @@ kafka-core/
 └── events-consumer-b/           port 8086: same code as a, same groups — but on the KIP-848 group protocol
 ```
 
-```mermaid
-flowchart LR
-    Client([HTTP client]) -->|POST/PUT /v1/libraryevent<br/>POST /v1/coffee-orders<br/>POST /v1/key-routing| P[events-producer<br/>:8080]
-    P -.->|register / look up schema| SR[(Schema Registry<br/>:8085)]
-    P -->|Avro, idempotent<br/>acks=all| T
-    P -->|coffee order + outbox row<br/>one DB transaction| PG[(PostgreSQL<br/>library)]
-    PG -.->|Debezium outbox<br/>Kafka Connect| CO
-    P -->|String, routed by<br/>key substring| KR
-
-    subgraph K[Kafka cluster — 3 brokers, KRaft]
-        T[(library-events<br/>P0 · P1 · P2 · RF=3)]
-        DLT[(library-events.DLT)]
-        CO[(coffee-orders)]
-        KR[(key-routing)]
-    end
-
-    T -->|P0, P1| A[events-consumer-a<br/>:8081]
-    T -->|P2| B[events-consumer-b<br/>:8086]
-    CO -->|coffee-orders-listener-group<br/>+ coffee-baristas share group| A & B
-    A & B -.->|failed coffee orders| RT[(coffee-orders-retry-0/1/2<br/>→ coffee-orders-dlt)]
-    A & B -->|latest state per id<br/>in the Kafka transaction| ST[(library-book-state<br/>compacted)]
-    A & B -.->|fetch schema by id| SR
-    A & B -->|JPA + processed_event<br/>one DB transaction| PG[(PostgreSQL<br/>library)]
-    A & B -.->|non-recoverable| DLT
-    T -->|own consumer group| KC[Kafka Connect<br/>JDBC sink :8083]
-    KC -->|upsert by topic/partition/offset| PG
-```
+<img src="images/diagrams/readme-01-architecture.jpg" width="1000" alt="Architecture">
 
 - ***One shared `schemas` module*** — every app depends on it, so producers and consumers use the same generated classes.
 - ***One topic per domain, three partitions, three replicas*** — each partition has a leader on one broker and followers on the other two.

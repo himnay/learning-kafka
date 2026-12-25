@@ -1,0 +1,6 @@
+flowchart TD
+    C([HTTP client]) -->|POST /v1/coffee-orders| P[events-producer<br/>CoffeeOrderService]
+    P -->|one DB transaction:<br/>INSERT coffee_order<br/>INSERT + DELETE outbox_event| DB[(PostgreSQL<br/>schema coffee)]
+    DB -->|WAL, logical decoding<br/>pgoutput| D[Debezium PostgresConnector<br/>+ Outbox Event Router<br/>Kafka Connect :8083]
+    D -->|key = order id<br/>partition = partition_no<br/>value = stored Avro bytes| T[(coffee-orders)]
+    T --> CA[events-consumer-a / -b<br/>unchanged]

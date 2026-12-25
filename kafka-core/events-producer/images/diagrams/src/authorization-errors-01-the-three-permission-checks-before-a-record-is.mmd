@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant P as Producer
+    participant B as Broker
+    P->>B: Metadata: who leads library-events?
+    Note over B: needs Describe on the topic
+    B-->>P: partitions and leaders
+    P->>B: InitProducerId: may I have an ID?
+    Note over B: needs Write on any topic,<br/>or IdempotentWrite on the cluster
+    B-->>P: producer ID 6
+    P->>B: Produce: records for library-events
+    Note over B: needs Write on the topic
+    B-->>P: stored at offset 42

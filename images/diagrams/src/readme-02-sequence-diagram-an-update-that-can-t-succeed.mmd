@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant Client
+    participant P as events-producer
+    participant T as library-events
+    participant C as consumer-a / -b
+    participant D as library-events.DLT
+    Client->>P: PUT /v1/libraryevent, id 999
+    P->>T: Avro record with key 999
+    P-->>Client: 200 OK (doesn't wait for Kafka)
+    T->>C: the record
+    Note over C: id 999 is not in the database:<br/>IllegalArgumentException
+    C->>C: roll back the database and Kafka transactions
+    Note over C: not retryable, so no second attempt
+    C->>D: the same record, plus headers with the error
+    C->>T: commit the offset, in one transaction with the line above
+    Note over T,C: the consumer carries on with the next record

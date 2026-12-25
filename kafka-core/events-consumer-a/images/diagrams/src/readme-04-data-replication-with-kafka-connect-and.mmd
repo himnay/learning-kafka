@@ -1,0 +1,7 @@
+flowchart TD
+    P[events-producer] -->|Avro| T[(library-events)]
+    T -->|library-events-listener-group| C[consumer-a / consumer-b]
+    T -->|connect-library-events-jdbc-sink| KC[JDBC sink connector]
+    C -->|business tables + processed_event| PG[(PostgreSQL)]
+    KC -->|events| PG
+    PG --> R{{reconciliation.sql<br/>events ⟷ processed_event}}

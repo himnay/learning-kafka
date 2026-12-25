@@ -1,0 +1,29 @@
+erDiagram
+    CoffeeOrder ||--|| Store : "store"
+    CoffeeOrder ||--o{ OrderLineItem : "orderLineItems"
+    Store ||--|| Address : "address"
+
+    CoffeeOrder {
+        uuid id
+        string name
+        string nickName "default = empty string"
+        long ordered_time "logicalType timestamp-millis"
+        enum pick_up "IN_STORE or CURBSIDE"
+        string status "default = NEW"
+    }
+    Store {
+        int id
+    }
+    Address {
+        string addressLine1
+        string city
+        string state_province
+        string country "default = USA"
+        string zip
+    }
+    OrderLineItem {
+        string name
+        enum size "SMALL, MEDIUM or LARGE"
+        int quantity
+        bytes cost "decimal, precision=3 scale=2"
+    }

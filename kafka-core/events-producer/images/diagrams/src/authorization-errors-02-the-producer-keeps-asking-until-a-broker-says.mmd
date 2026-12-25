@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant App
+    participant P as Producer
+    participant B as Broker
+    App->>P: first send()
+    loop until a broker says yes
+        P->>B: InitProducerId: may I have an ID?
+        B-->>P: refused, no permission
+        P-->>App: send fails: ClusterAuthorizationException
+    end
+    Note over B: the permission is granted
+    P->>B: InitProducerId
+    B-->>P: producer ID 6
+    App->>P: next send()
+    P->>B: the record, with producer ID 6
+    B-->>P: stored

@@ -1,0 +1,30 @@
+flowchart LR
+    subgraph "kafka-core (3 brokers, KRaft)"
+        ProducerAPI["events-producer\nREST :8080"] -->|"Avro LibraryEventAvro\nkey=libraryEventId"| T1[("library-events\n3 partitions, RF 3")]
+        ProducerAPI -->|"coffee order + outbox row\n(one DB transaction)"| PG[(PostgreSQL + Flyway)]
+        PG -.->|"Debezium outbox\n(Kafka Connect)"| T2[("coffee-orders")]
+        ProducerAPI -. "register/fetch schema" .-> SR[["Schema Registry\n:8085"]]
+        T1 -->|"P0, P1"| ConsumerA["events-consumer-a\n:8081"]
+        T1 -->|"P2"| ConsumerB["events-consumer-b\n:8086"]
+        T2 --> ConsumerA
+        T2 --> ConsumerB
+        ConsumerA -. "fetch schema by id" .-> SR
+        ConsumerA -->|"non-retryable /\nretries exhausted"| DLT[("library-events.DLT\n3 partitions")]
+        ConsumerA -->|"JPA + processed_event\n(one DB transaction)"| PG
+        ConsumerB --> PG
+        ConsumerA -.->|"DB or Schema Registry\nunavailable"| RT[("library-events.retry\nretry-attempt header")]
+        RT -.->|"scheduled drain\n(app.retry.interval)"| ConsumerA
+        T1 -->|"own consumer group"| KC["Kafka Connect :8083\nJDBC sink + Debezium outbox"]
+        KC -->|"events (replica)"| PG
+    end
+
+    subgraph "kafka-stream"
+        OrdersProducer["OrdersMockDataProducer (test)"] -->|"Order JSON"| T3[("orders\n2 partitions")]
+        StoresProducer["StoresMockDataProducer (test)"] -->|"Store JSON"| T4[("stores\n2 partitions")]
+        T3 --> Topology{{"OrdersTopology\n@EnableKafkaStreams :8082"}}
+        T4 --> Topology
+        Topology --> CountStore[("count state stores\nGENERAL / RESTAURANT")]
+        Topology --> RevenueStore[("revenue state stores\nGENERAL / RESTAURANT")]
+        CountStore --> StreamsAPI["OrdersController\nREST :8082"]
+        RevenueStore --> StreamsAPI
+    end

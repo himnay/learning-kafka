@@ -71,28 +71,7 @@ kafka-stream/
 
 <p align="center"><sub>A processor topology in general — sources, processors, sinks. Diagram: <a href="https://kafka.apache.org/documentation/streams/architecture">Kafka Streams architecture</a>, Apache-2.0.</sub></p>
 
-```mermaid
-flowchart TD
-    OrdersTopic[("orders topic\n(KStream, key=orderId)")] --> Filter["filter\nskip unusable orders"] --> Rekey["selectKey\n(key, order) -> order.locationId()"]
-    StoresTopic[("stores topic\n(KTable, key=locationId)")] --> StoresTable["storesTable\n(current store info per store)"]
-
-    Rekey --> Split{"split by orderType"}
-    Split -->|"GENERAL"| GeneralStream["split-general KStream\n(key=locationId)"]
-    Split -->|"RESTAURANT"| RestaurantStream["split-restaurant KStream\n(key=locationId)"]
-
-    GeneralStream --> GGroup["groupByKey"]
-    GGroup --> GCount["count()"] --> GCountStore[("general_orders_count")]
-    GGroup --> GRevenue["aggregate(TotalRevenue)"] --> GRevenueStore[("general_orders_revenue")]
-    GGroup --> GWin["windowedBy(30 s tumbling, 10 s grace,\n1 h retention)"]
-    GWin --> GWinCount[("general_orders_count_window")]
-    GWin --> GWinRevenue[("general_orders_revenue_window")]
-    GRevenueStore --> GJoin["join(storesTable)"] --> GJoinStore[("general_orders_revenue_with_address")]
-    StoresTable --> GJoin
-
-    RestaurantStream --> RGroup["groupByKey"]
-    RGroup -.->|"same five stores,\nrestaurant_* names"| RStores[("restaurant_orders_*")]
-    StoresTable --> RStores
-```
+<img src="images/diagrams/readme-01-the-topology-end-to-end.jpg" width="1000" alt="The topology, end to end">
 
 Step by step, matching `orderTopology()` / `aggregateOrdersCountAndRevenue()`:
 

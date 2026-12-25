@@ -1,0 +1,15 @@
+sequenceDiagram
+    participant C as Listener container
+    participant K as Kafka (transaction coordinator)
+    participant S as LibraryEventsService
+    participant DB as PostgreSQL
+
+    C->>K: beginTransaction()
+    C->>S: onMessage(record)
+    S->>DB: BEGIN
+    S->>DB: INSERT processed_event ... ON CONFLICT DO NOTHING
+    S->>DB: INSERT/UPDATE library_event, book
+    S->>DB: COMMIT
+    S-->>C: return
+    C->>K: sendOffsetsToTransaction(offset + 1)
+    C->>K: commitTransaction()

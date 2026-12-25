@@ -20,14 +20,7 @@ Scope: `kafka-core/events-producer`, `kafka-core/docker-compose.yml`, `kafka-cor
 
 ### <span style="color:hsl(20,80%,58%)">3.1 Flow</span>
 
-```mermaid
-flowchart LR
-    C([HTTP client]) -->|POST /v1/coffee-orders| P[events-producer]
-    P -->|one DB transaction:<br/>INSERT coffee_order<br/>INSERT + DELETE outbox_event| DB[(PostgreSQL<br/>schema coffee)]
-    DB -->|WAL, logical decoding<br/>pgoutput| D[Debezium PostgresConnector<br/>+ Outbox EventRouter<br/>in Kafka Connect]
-    D -->|key = order id<br/>partition = partition_no<br/>value = Avro bytes as stored| T[(coffee-orders)]
-    T --> CA[events-consumer-a/-b<br/>unchanged]
-```
+<img src="images/diagrams/2026-10-15-coffee-orders-outbox-debezium-design-01-flow.jpg" width="325" alt="Flow">
 
 ### <span style="color:hsl(80,80%,50%)">3.2 Database (producer-owned schema `coffee`, Flyway)</span>
 

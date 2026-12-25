@@ -135,28 +135,7 @@ Every event — library events and coffee orders, on the producer and on the con
 
 ***In Java: a base interface and child events.*** The shared contract module (`schemas`) holds the Java side, so producer and consumers use the same types:
 
-```mermaid
-classDiagram
-    class BaseEvent {
-        <<interface>>
-        +metadata() EventMetadata
-        +eventId() UUID
-        +eventType() String
-        +occurredAt() Instant
-    }
-    class EventMetadata {
-        <<record>>
-        eventId · eventType · eventVersion · occurredAt · source · correlationId
-        +newEvent(type, source, correlationId)$
-        +toAvro() EventMetadataAvro
-        +fromAvro(EventMetadataAvro)$
-        +of(Object event)$ Optional
-    }
-    BaseEvent <|.. LibraryEvent : producer (REST + event)
-    BaseEvent <|.. CoffeeOrderEvent : producer
-    BaseEvent <|.. ReceivedEvent : consumer (any Avro event)
-    BaseEvent --> EventMetadata
-```
+<img src="images/diagrams/readme-01-base-event-common-metadata-for-every-event.jpg" width="1000" alt="Base event: common metadata for every event">
 
 - ***Records can't extend a class*** either, so `BaseEvent` is an interface whose default methods (`eventId()`, `eventType()`, `occurredAt()`) read the composed `metadata()` — the same shape as the Avro schemas.
 - ***`EventMetadata.of(event)`*** reads the `metadata` field of ***any*** generated event class (they are all `GenericRecord`s), so common handling doesn't need to know the event type.
@@ -178,37 +157,7 @@ How the consumers use the metadata (logging MDC, dedupe by `eventId`, the Kafka 
 
 All coffee schemas live in `schemas/src/main/avro/` next to `LibraryEvent.avsc`. `avro-maven-plugin` (configured in `schemas/pom.xml`) compiles them to `target/generated-sources/avro` at build time — nothing generated is checked in under `src/main/java`, so `mvn clean` truly cleans them.
 
-```mermaid
-erDiagram
-    CoffeeOrder ||--|| Store : "store"
-    CoffeeOrder ||--o{ OrderLineItem : "orderLineItems"
-    Store ||--|| Address : "address"
-
-    CoffeeOrder {
-        uuid id
-        string name
-        string nickName "default = empty string"
-        long ordered_time "logicalType timestamp-millis"
-        enum pick_up "IN_STORE or CURBSIDE"
-        string status "default = NEW"
-    }
-    Store {
-        int id
-    }
-    Address {
-        string addressLine1
-        string city
-        string state_province
-        string country "default = USA"
-        string zip
-    }
-    OrderLineItem {
-        string name
-        enum size "SMALL, MEDIUM or LARGE"
-        int quantity
-        bytes cost "decimal, precision=3 scale=2"
-    }
-```
+<img src="images/diagrams/readme-02-the-coffee-orders-domain.jpg" width="713" alt="The coffee orders domain">
 
 - ***Producer and consumer*** — `POST /v1/coffee-orders` lives in `events-producer` (stored through a transactional outbox, published by Debezium — [§8](#8-transactional-outbox-for-coffee-orders-debezium)), and the `CoffeeOrdersConsumer` listener lives in both consumer apps ([§5](#5-producers), [events-consumer §2](../events-consumer-a/README.md#2-consumers)).
 - ***Logical types*** — `CoffeeOrder.id` is `{"type": "string", "logicalType": "uuid"}` and `ordered_time` is `{"type": "long", "logicalType": "timestamp-millis"}`. The generated classes expose idiomatic `UUID` and [`Instant`][Instant] getters/setters (`CoffeeOrderService.buildCoffeeOrder()` calls `.setId(...)` with a random UUID and `.setOrderedTime(...)` with the current time) while the wire format stays a plain string/long. `OrderLineItem.cost` uses a `bytes` logical `decimal` (precision 3, scale 2) so [`BigDecimal`][BigDecimal] round-trips exactly; the plugin turns this on with `<enableDecimalLogicalType>true</enableDecimalLogicalType>`.
@@ -446,11 +395,7 @@ docker exec kafka-core-kafka-1 kafka-console-consumer --bootstrap-server kafka-1
 
 Every producer in the repo compresses with ***zstd***: the three kafka-core apps (`spring.kafka.producer.compression-type: zstd`) and the Kafka Streams app ([kafka-stream §10](../../kafka-stream/README.md#10-configuration)). The Kafka client does it before any byte leaves the app:
 
-```mermaid
-flowchart LR
-    S["send()"] --> SE["serialize<br/>(Avro / String)"] --> PA[partitioner] --> B["batch for<br/>that partition"]
-    B -->|"batch.size full<br/>or linger.ms up"| Z["zstd-compress<br/>the whole batch"] --> BR[("broker<br/>stores it as-is")] --> C["consumer<br/>decompresses"]
-```
+<img src="images/diagrams/readme-03-compression-in-the-producer-before-the-send.jpg" width="221" alt="Compression: in the producer, before the send">
 
 - ***The batch is the unit*** — records collect in one batch per partition, and the batch is compressed as ***one block***. What repeats from record to record (schema id, event type, source, book name) compresses away. A batch of one record has nothing to share.
 - ***The broker doesn't recompress*** — topic `compression.type=producer` (the default) keeps the producer's codec, so batches go to disk and to consumers exactly as sent. A topic set to a different codec would make the broker decompress and recompress every batch.
@@ -484,14 +429,7 @@ flowchart LR
 
 Writing to a database ***and*** to Kafka in one request is a ***dual write***: the app can commit one and crash before the other, and no transaction spans both (Kafka has no XA). The ***transactional outbox*** removes the second write. The app stores the event in an ***outbox table, in the same database transaction*** as the business row, and something else turns committed outbox rows into Kafka records. Here that is ***Debezium*** reading the PostgreSQL write-ahead log (change data capture): no polling, and the app never talks to Kafka for coffee orders.
 
-```mermaid
-flowchart LR
-    C([HTTP client]) -->|POST /v1/coffee-orders| P[events-producer<br/>CoffeeOrderService]
-    P -->|one DB transaction:<br/>INSERT coffee_order<br/>INSERT + DELETE outbox_event| DB[(PostgreSQL<br/>schema coffee)]
-    DB -->|WAL, logical decoding<br/>pgoutput| D[Debezium PostgresConnector<br/>+ Outbox Event Router<br/>Kafka Connect :8083]
-    D -->|key = order id<br/>partition = partition_no<br/>value = stored Avro bytes| T[(coffee-orders)]
-    T --> CA[events-consumer-a / -b<br/>unchanged]
-```
+<img src="images/diagrams/readme-04-transactional-outbox-for-coffee-orders-debezium.jpg" width="325" alt="Transactional outbox for coffee orders (Debezium)">
 
 ### <span style="color:hsl(77,80%,50%)">What the producer writes</span>
 
@@ -586,20 +524,7 @@ The producer-side topics of the learning notes (`learning-messaging-kafka*.md`),
 
 Before the first `send()`, the client only knows `bootstrap-servers: localhost:9092` — ***any one*** broker of the 3-node cluster. Discovery and the handshake settle once (then again only on a timer or an error), ***before*** anything in the next subsection runs:
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant Boot as Bootstrap broker<br/>(any of kafka-1/2/3)
-    participant L as Partition leader
-    C->>Boot: connect: TLS, then SCRAM login
-    C->>Boot: ApiVersionsRequest
-    Boot-->>C: ApiVersionsResponse (min/max version per request type)
-    C->>Boot: MetadataRequest (library-events)
-    Boot-->>C: MetadataResponse (all brokers, leader per partition)
-    Note over C: picks the leader for the target partition
-    C->>L: ProduceRequest (the actual batch)
-    L-->>C: ProduceResponse (base_offset, error_code)
-```
+<img src="images/diagrams/readme-05-bootstrap-handshake-and-metadata-how-the-client.jpg" width="1000" alt="Bootstrap, handshake and metadata: how the client finds the cluster">
 
 - ***`ApiVersionsRequest`*** is the first real exchange, sent to whichever of kafka-1/2/3 answered the TCP/TLS handshake — which one doesn't matter yet. `api_keys` in the response lists the versions this broker supports for each request type. The client uses the highest version both sides know, which is why clients and brokers can be upgraded separately. Here both are 4.2.2.
 - ***`MetadataRequest`*** asks, by name, for the topics this producer sends to: `library-events` for one, `key-routing` for the other. (`coffee-orders` isn't among them, because Debezium writes that topic.) Its response is what turns `localhost:9092` into something useful:
@@ -612,11 +537,7 @@ sequenceDiagram
 
 ### <span style="color:hsl(200,80%,58%)">What `send()` does inside the client</span>
 
-```mermaid
-flowchart LR
-    S["kafkaTemplate.send()"] --> I["ProducerInterceptor.onSend<br/>(optional)"] --> SE["key + value<br/>serializer"] --> PA[partitioner] --> RA["RecordAccumulator<br/>one batch per partition"]
-    RA -->|"batch.size full<br/>or linger.ms up"| SN["Sender I/O thread<br/>one ProduceRequest per broker"] --> B[(partition leaders)]
-```
+<img src="images/diagrams/readme-06-what-send-does-inside-the-client.jpg" width="340" alt="What send() does inside the client">
 
 - ***Interceptors*** see the record first. This app has none.
 - ***Serializers*** run next, in the thread that called `send()`. If one fails, `send()` throws and nothing is sent. Here: `IntegerSerializer` + `KafkaAvroSerializer` for library events, `StringSerializer` for key routing.
@@ -679,20 +600,7 @@ flowchart LR
 
 The producer app does ***not*** use Kafka transactions: library events need no atomic multi-record write, and Kafka can't share a transaction with PostgreSQL, so coffee orders use the outbox. The consumers do use them ([events-consumer §5](../events-consumer-a/README.md#5-kafka-transactions)). What a transactional producer does:
 
-```mermaid
-sequenceDiagram
-    participant P as Producer
-    participant TC as Transaction coordinator
-    participant L as Partition leaders
-    P->>TC: InitProducerId(transactional.id) → PID, epoch + 1, old open txn aborted
-    Note over P: beginTransaction() is local
-    P->>TC: AddPartitionsToTxn (each new partition)
-    P->>L: Produce, tagged with PID + epoch
-    P->>TC: EndTxn(commit)
-    TC->>TC: PrepareCommit in __transaction_state (the decision)
-    TC->>L: COMMIT marker into every involved partition
-    TC->>TC: CompleteCommit
-```
+<img src="images/diagrams/readme-07-transactions-and-zombie-fencing-producer-side.jpg" width="1000" alt="Transactions and zombie fencing (producer side)">
 
 - ***Turn it on*** — `spring.kafka.producer.transaction-id-prefix`; Boot then makes the template transactional and adds a `KafkaTransactionManager`. Outside a listener use `kafkaTemplate.executeInTransaction(ops -> { ops.send(a).join(); ops.send(b).join(); return null; })` — commit on return, abort on exception; `.join()` makes a failed async send abort it.
 - ***Coordinator*** — the broker leading partition `hash(transactional.id) % 50` of `__transaction_state`; it maps the id to PID, epoch, state and partitions, so the same id gets the ***same PID after a restart***.

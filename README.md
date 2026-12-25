@@ -127,61 +127,13 @@ Kafka retains records for a configured time/size window (topic retention), indep
 
 consumer-b runs the same code as consumer-a, so the arrows for retry, dead letters and schemas are drawn for consumer-a only.
 
-```mermaid
-flowchart LR
-    subgraph "kafka-core (3 brokers, KRaft)"
-        ProducerAPI["events-producer\nREST :8080"] -->|"Avro LibraryEventAvro\nkey=libraryEventId"| T1[("library-events\n3 partitions, RF 3")]
-        ProducerAPI -->|"coffee order + outbox row\n(one DB transaction)"| PG[(PostgreSQL + Flyway)]
-        PG -.->|"Debezium outbox\n(Kafka Connect)"| T2[("coffee-orders")]
-        ProducerAPI -. "register/fetch schema" .-> SR[["Schema Registry\n:8085"]]
-        T1 -->|"P0, P1"| ConsumerA["events-consumer-a\n:8081"]
-        T1 -->|"P2"| ConsumerB["events-consumer-b\n:8086"]
-        T2 --> ConsumerA
-        T2 --> ConsumerB
-        ConsumerA -. "fetch schema by id" .-> SR
-        ConsumerA -->|"non-retryable /\nretries exhausted"| DLT[("library-events.DLT\n3 partitions")]
-        ConsumerA -->|"JPA + processed_event\n(one DB transaction)"| PG
-        ConsumerB --> PG
-        ConsumerA -.->|"DB or Schema Registry\nunavailable"| RT[("library-events.retry\nretry-attempt header")]
-        RT -.->|"scheduled drain\n(app.retry.interval)"| ConsumerA
-        T1 -->|"own consumer group"| KC["Kafka Connect :8083\nJDBC sink + Debezium outbox"]
-        KC -->|"events (replica)"| PG
-    end
-
-    subgraph "kafka-stream"
-        OrdersProducer["OrdersMockDataProducer (test)"] -->|"Order JSON"| T3[("orders\n2 partitions")]
-        StoresProducer["StoresMockDataProducer (test)"] -->|"Store JSON"| T4[("stores\n2 partitions")]
-        T3 --> Topology{{"OrdersTopology\n@EnableKafkaStreams :8082"}}
-        T4 --> Topology
-        Topology --> CountStore[("count state stores\nGENERAL / RESTAURANT")]
-        Topology --> RevenueStore[("revenue state stores\nGENERAL / RESTAURANT")]
-        CountStore --> StreamsAPI["OrdersController\nREST :8082"]
-        RevenueStore --> StreamsAPI
-    end
-```
+<img src="images/diagrams/readme-01-system-component-diagram.jpg" width="1000" alt="System component diagram">
 
 ### <span style="color:hsl(52,80%,50%)">3.2 Sequence diagram — an update that can't succeed</span>
 
 This follows one event from the HTTP request to the dead-letter topic: a `PUT /v1/libraryevent` for an id that isn't in the consumers' database. Trying again would fail in the same way each time, so the consumer doesn't retry it.
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant P as events-producer
-    participant T as library-events
-    participant C as consumer-a / -b
-    participant D as library-events.DLT
-    Client->>P: PUT /v1/libraryevent, id 999
-    P->>T: Avro record with key 999
-    P-->>Client: 200 OK (doesn't wait for Kafka)
-    T->>C: the record
-    Note over C: id 999 is not in the database:<br/>IllegalArgumentException
-    C->>C: roll back the database and Kafka transactions
-    Note over C: not retryable, so no second attempt
-    C->>D: the same record, plus headers with the error
-    C->>T: commit the offset, in one transaction with the line above
-    Note over T,C: the consumer carries on with the next record
-```
+<img src="images/diagrams/readme-02-sequence-diagram-an-update-that-can-t-succeed.jpg" width="1000" alt="Sequence diagram — an update that can&#x27;t succeed">
 
 The caller sees `200 OK` although the update never happens. That is the price of answering before the event is processed; someone has to watch the dead-letter topic.
 

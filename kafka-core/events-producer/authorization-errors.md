@@ -55,20 +55,7 @@ For every request, a part of the broker called the **authorizer** then decides, 
 
 An idempotent producer (the default) sends three kinds of request, and the broker checks each one:
 
-```mermaid
-sequenceDiagram
-    participant P as Producer
-    participant B as Broker
-    P->>B: Metadata: who leads library-events?
-    Note over B: needs Describe on the topic
-    B-->>P: partitions and leaders
-    P->>B: InitProducerId: may I have an ID?
-    Note over B: needs Write on any topic,<br/>or IdempotentWrite on the cluster
-    B-->>P: producer ID 6
-    P->>B: Produce: records for library-events
-    Note over B: needs Write on the topic
-    B-->>P: stored at offset 42
-```
+<img src="images/diagrams/authorization-errors-01-the-three-permission-checks-before-a-record-is.jpg" width="716" alt="The three permission checks before a record is stored">
 
 The refused request decides which exception you see:
 
@@ -94,24 +81,7 @@ The `InitProducerId` request names no topic, and the ID is valid for every topic
 
 ### <span style="color:hsl(215,80%,55%)">The producer keeps asking until a broker says yes</span>
 
-```mermaid
-sequenceDiagram
-    participant App
-    participant P as Producer
-    participant B as Broker
-    App->>P: first send()
-    loop until a broker says yes
-        P->>B: InitProducerId: may I have an ID?
-        B-->>P: refused, no permission
-        P-->>App: send fails: ClusterAuthorizationException
-    end
-    Note over B: the permission is granted
-    P->>B: InitProducerId
-    B-->>P: producer ID 6
-    App->>P: next send()
-    P->>B: the record, with producer ID 6
-    B-->>P: stored
-```
+<img src="images/diagrams/authorization-errors-02-the-producer-keeps-asking-until-a-broker-says.jpg" width="1000" alt="The producer keeps asking until a broker says yes">
 
 Each refusal logs this pair of lines at INFO (`TransactionManager`):
 
