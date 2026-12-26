@@ -1,0 +1,11 @@
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant P as events-producer
+  participant K as Kafka
+  C->>P: POST /v1/libraryevent
+  Note over P: send(): the record is in memory
+  P-->>C: 201
+  P--xK: Kafka isn't reachable
+  Note over P: tries again for up to 120 s
+  Note over P: gives up: only an ERROR in the log

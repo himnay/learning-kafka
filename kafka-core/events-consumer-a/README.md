@@ -972,6 +972,8 @@ t≈90 s+   attempt → out of app.retry.max-attempts (3) → library-events.DLT
 
 ***The older UPDATE waited on the retry topic and was applied after the newer one.***
 
+<img src="images/diagrams/readme-05-retry-older-update-wins.jpg" width="1006" alt="The older update comes last">
+
 - UPDATE v2 fails transiently → `library-events.retry`. UPDATE v3 for the same book arrives on `library-events`, succeeds. The drain job later applies v2 over v3.
 - Every retry-topic design trades per-key order for not blocking the partition ([§7](#retry-topic-and-the-scheduled-drain), [§12](#12-non-blocking-retry-topics-retryabletopic)).
 - ***Fixes*** — a version per entity that the service checks before writing (skip anything not newer), or ordered retry: once a key is in retry, park its later records too.
@@ -1001,6 +1003,17 @@ t≈90 s+   attempt → out of app.retry.max-attempts (3) → library-events.DLT
 ### <span style="color:hsl(0,80%,58%)">21.7 🔥 The retry drainer sees nothing on a partition that clearly has records. Why?</span>
 
 ***A transaction on that partition is still open, and `read_committed` readers stop at the last stable offset (LSO).***
+
+***The last stable offset*** is the position up to which every transaction is decided. An example with four records:
+
+| Offset | Record | Visible with `read_committed`? |
+|---|---|---|
+| 0 | committed | yes |
+| 1 | from the crashed consumer-a, ***still open*** | no, the LSO is 1 |
+| 2 | committed by consumer-b | ***not yet***, it is behind the LSO |
+| 3 | committed by consumer-b | ***not yet*** |
+
+When the transaction of offset 1 is aborted, the LSO moves to 4. Offsets 2 and 3 become visible, and 1 is skipped.
 
 - consumer-a forwarded a record to `library-events.retry` inside a Kafka transaction and crashed before committing. Everything after that forward — even committed records from consumer-b — sits beyond the LSO.
 - The drainer pins `isolation.level=read_committed` and uses `endOffsets()` as "where the partition ends now", which under `read_committed` is the LSO ([§7](#retry-topic-and-the-scheduled-drain)).

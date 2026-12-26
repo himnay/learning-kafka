@@ -1,0 +1,13 @@
+sequenceDiagram
+  autonumber
+  participant T as library-events
+  participant C as Consumer
+  participant R as library-events.retry
+  participant D as Table book
+  T->>C: UPDATE v2, title "Kafka 2"
+  C--xD: short database error
+  C->>R: put v2 aside
+  T->>C: UPDATE v3, title "Kafka 3"
+  C->>D: title = "Kafka 3"
+  R->>C: 30 s later: v2
+  C->>D: title = "Kafka 2", older again

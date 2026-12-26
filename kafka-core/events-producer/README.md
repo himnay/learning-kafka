@@ -769,6 +769,8 @@ A  wakes up: send() / commitTransaction() with epoch 5   → ProducerFencedExcep
 
 ***The controller answers before the broker does.*** `send()` puts the record into the producer's memory and returns; the controller answers `201`, and the record travels to the broker afterwards. If that fails, only the `whenComplete()` callback hears about it, and it can do no more than log an `ERROR`.
 
+<img src="images/diagrams/readme-08-created-but-event-lost.jpg" width="780" alt="The answer comes before the acknowledgement">
+
 Not every failure is hidden like this. What `send()` can't do itself, it reports to the caller:
 
 | What went wrong | When | The caller gets |
