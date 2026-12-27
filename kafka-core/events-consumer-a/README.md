@@ -296,7 +296,7 @@ Inspect the markers:
 
 ```bash
 # Database: rows and idempotency markers per partition
-docker exec kafka-core-postgres psql -U admin -d postgres \
+docker exec -e PGOPTIONS='-c search_path=library' shared-postgres psql -U admin -d postgres \
   -c "select partition_no, count(*) from processed_event group by 1 order by 1"
 ```
 
@@ -564,7 +564,7 @@ book_id INT │ book_name TEXT │ book_author TEXT
 ***Reconciliation*** — [`connect/reconciliation.sql`](../connect/reconciliation.sql) joins the two tables on `(topic, partition, offset)`:
 
 ```bash
-docker exec -i kafka-core-postgres psql -U admin -d postgres < connect/reconciliation.sql
+docker exec -i -e PGOPTIONS='-c search_path=library' shared-postgres psql -U admin -d postgres < connect/reconciliation.sql
 ```
 
 1. ***Summary per partition*** — sent, processed, not processed.

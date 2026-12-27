@@ -2,7 +2,6 @@
 name: kafka-core
 
 services:
-
   # ── Kafka cluster: 3 nodes, KRaft mode (no Zookeeper) ──────────────────────
   # Every node runs BOTH roles (process.roles=broker,controller):
   #   - broker:     stores partition replicas; for each partition one broker is
@@ -208,26 +207,6 @@ services:
       retries: 10
       start_period: 20s
 
-  # ── PostgreSQL — library events store (same image as learning-totp) ──────
-  postgres:
-    image: postgres:19
-    container_name: kafka-core-postgres
-    # wal_level=logical: Debezium reads the coffee outbox from the write-ahead log (logical decoding)
-    command: postgres -c wal_level=logical
-    ports:
-      - "5432:5432"
-    environment:
-      POSTGRES_DB: postgres
-      POSTGRES_USER: admin
-      POSTGRES_PASSWORD: admin
-    volumes:
-      - kafka-core-postgres-data:/var/lib/postgresql   # PG18+: mount the parent dir (versioned subdir layout)
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U admin -d postgres"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   # ── One-shot: Debezium PostgreSQL connector plugin for Kafka Connect ──────
   # Confluent Hub only has Debezium 3.2.x and the Connect image has no curl, so this downloads the
   # 3.7.0.Final plugin from Maven Central (once) into a volume the Connect worker mounts on its plugin path.
@@ -261,17 +240,18 @@ services:
   # the same transaction, so an order committed before the slot exists would never reach Kafka;
   # with the slot in place PostgreSQL keeps every change until Debezium (which reuses both) reads it.
   outbox-slot-init:
+    networks: [default, shared-postgres]
     image: postgres:19
     container_name: kafka-core-outbox-slot-init
-    depends_on:
-      postgres: { condition: service_healthy }
     environment:
       PGPASSWORD: admin
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
         psql -h postgres -U admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-        SELECT 'CREATE PUBLICATION coffee_outbox_publication FOR ALL TABLES'
+        CREATE SCHEMA IF NOT EXISTS coffee;
+        -- only this schema: other projects use the same database
+        SELECT 'CREATE PUBLICATION coffee_outbox_publication FOR TABLES IN SCHEMA coffee'
           WHERE NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'coffee_outbox_publication') \gexec
         SELECT slot_name, lsn FROM pg_create_logical_replication_slot('coffee_outbox_slot', 'pgoutput')
           WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = 'coffee_outbox_slot');
@@ -287,6 +267,7 @@ services:
   # and upserts every record keyed by (topic, partition, offset). The table is a raw copy of
   # what the producer sent, for reconciliation against what the consumers processed.
   kafka-connect:
+    networks: [default, shared-postgres]
     image: confluentinc/cp-kafka-connect:8.3.2
     container_name: kafka-core-kafka-connect
     depends_on:
@@ -294,7 +275,6 @@ services:
       kafka-2: { condition: service_healthy }
       kafka-3: { condition: service_healthy }
       schema-registry: { condition: service_healthy }
-      postgres: { condition: service_healthy }
       debezium-plugin: { condition: service_completed_successfully }
       outbox-slot-init: { condition: service_completed_successfully }
     ports:
@@ -374,5 +354,9 @@ volumes:
   kafka-core-kafka-1-data:
   kafka-core-kafka-2-data:
   kafka-core-kafka-3-data:
-  kafka-core-postgres-data:
   kafka-core-connect-plugins:       # Debezium plugin, downloaded once by debezium-plugin
+
+networks:
+  # created by docker-compose.postgres.yml, which has to run first
+  shared-postgres:
+    external: true

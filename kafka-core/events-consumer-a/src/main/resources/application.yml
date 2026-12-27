@@ -62,6 +62,7 @@ spring:
     username: ${POSTGRES_USER:admin}
     password: ${POSTGRES_PASSWORD:admin}
     hikari:
+      schema: library   # own schema: other projects use the same database
       # fail fast while PostgreSQL is down (default 30 s): 3 attempts take seconds, then the record
       # moves on to the retry topic instead of stalling the listener past max.poll.interval.ms
       connection-timeout: 5000
@@ -70,6 +71,7 @@ spring:
     hibernate:
       ddl-auto: validate                   # Flyway owns the schema; Hibernate only checks it
   flyway:
+    default-schema: library   # Flyway creates it at the first start
     enabled: true
     locations: classpath:db/migration
 

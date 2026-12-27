@@ -60,7 +60,7 @@ For the broader repo architecture and core Kafka vocabulary, see the [root READM
 | Kafka broker | `confluentinc/cp-kafka:8.3.2` (KRaft, no ZooKeeper) | 3-node cluster |
 | Schema Registry | `confluentinc/cp-schema-registry:8.3.2` | Avro schemas, compatibility checks |
 | Avro + Confluent serializers | Avro 1.12.x, `kafka-avro-serializer` 8.4.1 | `KafkaAvroSerializer` / `KafkaAvroDeserializer` |
-| PostgreSQL | `postgres:19` in compose, `postgres:18` in tests | library events + idempotency table |
+| PostgreSQL | 19 in `docker-compose.postgres.yml`, `postgres:18` in tests | library events + idempotency table |
 | Flyway | via `spring-boot-flyway` | schema migrations |
 | Hibernate | 7.4.13 | JPA, `ddl-auto: validate` only |
 | Testcontainers | Kafka + PostgreSQL | integration tests |
@@ -78,7 +78,8 @@ For the broader repo architecture and core Kafka vocabulary, see the [root READM
 
 ```
 kafka-core/
-├── docker-compose.yml           3 Kafka brokers + topic init + Schema Registry + PostgreSQL + Kafka Connect + Kafdrop
+├── docker-compose.yml           3 Kafka brokers + topic init + Schema Registry + Kafka Connect + Kafdrop
+├── docker-compose.postgres.yml  PostgreSQL, shared by all projects (schemas library and coffee)
 ├── connect/                     connector configs (JDBC sink, Debezium outbox) + reconciliation SQL
 ├── schemas/                     Avro .avsc files → generated Java (library JAR, no Spring Boot)
 ├── events-producer/             REST API (port 8080) → "library-events" (Avro) and "key-routing" (String, key-substring
@@ -253,7 +254,7 @@ The NEW record (offset 0) is gone. `State v2` is still there because the newer `
 
 ***Compose*** — `kafka-core/docker-compose.yml` is the single source of truth. The repo-root `docker-compose.yml` `include:`s it and adds Prometheus + Grafana; both use the Compose project name `kafka-core`, so running either manages the ***same*** containers and volumes:
 
-<img src="images/tables/README/ports-and-docker-compose.webp" width="779" alt="Table: Ports and docker compose (kafka-certs, kafka-1, kafka-2, kafka-3, kafka-init, schema-registry, postgres, debezium-plugin, outbox-slot-init, kafka-connect, kafka-connect-init, kafdrop, prometheus (root …)">
+<img src="images/tables/README/ports-and-docker-compose.webp" width="833" alt="Table: Ports and docker compose (kafka-certs, kafka-1, kafka-2, kafka-3, kafka-init, schema-registry, debezium-plugin, outbox-slot-init, kafka-connect, kafka-connect-init, kafdrop, prometheus (root …)">
 
 <details><summary>Table as text (to search, copy and use the links)</summary>
 
@@ -264,7 +265,6 @@ The NEW record (offset 0) is gone. `State v2` is still there because the newer `
 | `kafka-1`, `kafka-2`, `kafka-3` | `9092`, `9093`, `9094` | `broker,controller`; RF 3, `min.insync.replicas=2`, 3 partitions by default, auto-create on; `__consumer_offsets` and `__transaction_state` RF 3 (`__transaction_state` min ISR 2) |
 | `kafka-init` | — | creates `library-events`, `library-events.retry`, `library-events.DLT`, `key-routing`, `coffee-orders` and the compacted `library-book-state` (3 partitions × RF 3, `min.insync.replicas=2`), creates the SCRAM users, prints layout and quorum, then exits |
 | `schema-registry` | `8085` | `cp-schema-registry:8.3.2`, schemas stored in `_schemas` |
-| `postgres` | `5432` | `postgres:19`, database `postgres`, user/password `admin`, `wal_level=logical` for Debezium |
 | `debezium-plugin` | — | downloads the Debezium PostgreSQL connector 3.7.0.Final once into the `kafka-core-connect-plugins` volume, then exits |
 | `outbox-slot-init` | — | creates the publication and the `coffee_outbox_slot` replication slot as soon as PostgreSQL is healthy, then exits |
 | `kafka-connect` | `8083` | Connect worker; installs the JDBC connector 10.9.9 on start and loads the Debezium plugin from the shared volume |
@@ -282,7 +282,8 @@ The NEW record (offset 0) is gone. `State v2` is still there because the newer `
 
 ```bash
 # 1. From kafka-core/ (or from the repo root to add Prometheus + Grafana — same containers):
-#    3 brokers + topics + Schema Registry + PostgreSQL + Kafka Connect + Kafdrop
+#    3 brokers + topics + Schema Registry + Kafka Connect + Kafdrop. PostgreSQL first: Kafka Connect needs it.
+docker compose -f docker-compose.postgres.yml up -d --wait
 docker compose up -d
 docker logs kafka-core-kafka-init        # partition leaders/followers + active controller
 

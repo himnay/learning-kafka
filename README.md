@@ -234,6 +234,7 @@ A failure that ***can*** go away takes another path. When PostgreSQL or Schema R
 ### <span style="color:hsl(294,80%,58%)">1. Start the infrastructure</span>
 
 ```bash
+docker compose -f kafka-core/docker-compose.postgres.yml up -d --wait   # PostgreSQL, shared by all projects
 docker compose up -d
 ```
 
@@ -248,7 +249,7 @@ The root `docker-compose.yml` `include:`s [`kafka-core/docker-compose.yml`](kafk
 |---|---|---|
 | Kafka (KRaft, 3 brokers) | `localhost:9092`, `9093`, `9094` | `broker,controller` on each node; topics and SCRAM users created by `kafka-init`; ***SASL_SSL*** for apps on the host ([kafka-core §11](kafka-core/README.md#11-security-sasl-scram-over-tls)) |
 | Schema Registry | http://localhost:8085 | Avro schemas |
-| PostgreSQL | `localhost:5432` (admin/admin) | consumer data, idempotency table, Connect replica, coffee outbox (`wal_level=logical`) |
+| PostgreSQL | `localhost:5432` (admin/admin), shared by all my projects | schemas `library` and `coffee`: consumer data, idempotency table, Connect replica, coffee outbox (`wal_level=logical`) |
 | Kafka Connect | http://localhost:8083 | JDBC sink → `events` table; Debezium outbox → `coffee-orders` |
 | Kafdrop (Kafka UI) | http://localhost:9001 | Avro-aware |
 | Prometheus | http://localhost:9091 | scrapes the apps via `host.docker.internal` |

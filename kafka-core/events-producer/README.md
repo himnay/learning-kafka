@@ -73,7 +73,7 @@ curl -X POST localhost:8080/v1/coffee-orders -H 'Content-Type: application/json'
   -d '{"name": "Ada", "nickName": "Countess"}'
 ```
 
-- ***Coffee orders need the outbox infrastructure*** — PostgreSQL with `wal_level=logical` and Debezium's replication slot, both from `docker compose up -d`. Without them the producer refuses to start (`OutboxCaptureCheck`, [§8](#8-transactional-outbox-for-coffee-orders-debezium)); `--app.coffee.require-outbox-slot=false` starts it anyway, and orders are then stored but not published.
+- ***Coffee orders need the outbox infrastructure*** — PostgreSQL with `wal_level=logical` and Debezium's replication slot, from the two compose files in kafka-core. Without them the producer refuses to start (`OutboxCaptureCheck`, [§8](#8-transactional-outbox-for-coffee-orders-debezium)); `--app.coffee.require-outbox-slot=false` starts it anyway, and orders are then stored but not published.
 - More ready-made requests (all PUT variants, DLT cases, coffee orders, Schema Registry, actuator) are in this module's [`insomnia-collection.json`](../insomnia-collection.json).
 - If port `8080` is already taken on your machine, start the producer with `--server.port=8090` (or `-Dspring-boot.run.arguments=--server.port=8090`).
 
@@ -542,7 +542,7 @@ Schema `coffee` (Flyway, `V1__create_coffee_order_and_outbox_event.sql`) in the 
 | `connector.class` | `io.debezium.connector.postgresql.PostgresConnector` | Debezium ***3.7.0.Final*** (as of 2026), downloaded by the one-shot `debezium-plugin` service: Confluent Hub only has 3.2.x and the Connect image has no `curl` |
 | `plugin.name` | `pgoutput` | PostgreSQL's built-in logical decoding plugin |
 | `slot.name` / `publication.name` | `coffee_outbox_slot` / `coffee_outbox_publication` | the replication slot keeps WAL until Debezium has read it; both are created up front by `outbox-slot-init`, and Debezium reuses them |
-| `publication.autocreate.mode` | `all_tables` | a `filtered` publication needs `coffee.outbox_event` to exist when the connector starts — but the producer's Flyway creates it only when the producer first runs |
+| `publication.autocreate.mode` | `disabled` | `outbox-slot-init` creates the publication, for all tables of the schema `coffee` only: my other projects use the same database. `coffee.outbox_event` joins it when the producer's Flyway creates the table |
 | `table.include.list` | `coffee.outbox_event` | only outbox changes become events |
 | `snapshot.mode` | `no_data` | stream from now on; the table is always empty anyway |
 | `heartbeat.interval.ms` | `10000` | keeps the slot's confirmed position moving while only other tables change, so PostgreSQL can recycle WAL |
@@ -554,7 +554,7 @@ Schema `coffee` (Flyway, `V1__create_coffee_order_and_outbox_event.sql`) in the 
 
 </details>
 
-PostgreSQL runs with `wal_level=logical` (compose `command`). The `library` user is a superuser in the official image, so it may replicate and create the publication.
+PostgreSQL runs with `wal_level=logical` (`command` in `docker-compose.postgres.yml`). The `admin` user is a superuser in the official image, so it may replicate and create the publication.
 
 ### <span style="color:hsl(351,80%,58%)">Delivery semantics</span>
 
@@ -565,11 +565,11 @@ PostgreSQL runs with `wal_level=logical` (compose `command`). The `library` user
 
 ### <span style="color:hsl(128,80%,45%)">Running it</span>
 
-`docker compose up -d` in `kafka-core` does it all: `debezium-plugin` downloads the plugin once into the `kafka-core-connect-plugins` volume (a version marker is written last, so a failed or partial download is retried, and a version bump installs the new plugin), `outbox-slot-init` creates the publication and the replication slot as soon as PostgreSQL is healthy, `kafka-connect` waits for both (and is healthy only once both the JDBC sink and the Debezium plugin are loaded), and `kafka-connect-init` registers both connectors. Start the producer after that: until the slot exists it refuses to start. On a stack that is already running, the same command recreates `postgres` (new `wal_level`) and `kafka-connect`.
+Start PostgreSQL with `docker compose -f docker-compose.postgres.yml up -d --wait`, then `docker compose up -d` in `kafka-core` does the rest: `debezium-plugin` downloads the plugin once into the `kafka-core-connect-plugins` volume (a version marker is written last, so a failed or partial download is retried, and a version bump installs the new plugin), `outbox-slot-init` creates the publication and the replication slot as soon as PostgreSQL is healthy, `kafka-connect` waits for both (and is healthy only once both the JDBC sink and the Debezium plugin are loaded), and `kafka-connect-init` registers both connectors. Start the producer after that: until the slot exists it refuses to start.
 
 ```bash
 curl -s localhost:8083/connectors/coffee-outbox/status        # connector and task RUNNING
-docker exec kafka-core-postgres psql -U admin -d postgres \
+docker exec shared-postgres psql -U admin -d postgres \
   -c "select slot_name, plugin, active, confirmed_flush_lsn from pg_replication_slots"
 ```
 

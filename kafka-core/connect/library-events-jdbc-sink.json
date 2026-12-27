@@ -2,7 +2,7 @@
   "connector.class": "io.confluent.connect.jdbc.JdbcSinkConnector",
   "tasks.max": "3",
   "topics": "library-events",
-  "connection.url": "jdbc:postgresql://postgres:5432/postgres",
+  "connection.url": "jdbc:postgresql://postgres:5432/postgres?currentSchema=library",
   "connection.user": "admin",
   "connection.password": "admin",
   "key.converter": "org.apache.kafka.connect.converters.IntegerConverter",

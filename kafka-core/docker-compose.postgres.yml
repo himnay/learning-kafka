@@ -1,0 +1,56 @@
+# One standalone PostgreSQL for all my projects. This file is the same in every repository.
+#
+#   docker compose -f docker-compose.postgres.yml up -d --wait
+#
+# If another project started it already, this command finds it running and changes nothing.
+# Every project keeps its tables in its own schema. IDE: localhost:5432, database postgres, admin / admin.
+name: shared-postgres
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg19   # PostgreSQL 19 with the vector extension
+    container_name: shared-postgres
+    restart: unless-stopped
+    # wal_level: Debezium reads the changes from the log.
+    # max_slot_wal_keep_size: a Debezium connector that is switched off cannot fill the disk.
+    command: postgres -c wal_level=logical -c max_slot_wal_keep_size=2GB -c max_connections=300
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+    ports:
+      # Loopback only: the user and password above are in the repository.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - data:/var/lib/postgresql
+    configs:
+      - source: extensions
+        target: /docker-entrypoint-initdb.d/extensions.sql
+    networks:
+      default:
+        aliases: [postgres]          # the host name for containers of other projects
+    labels:
+      org.springframework.boot.service-connection: postgres
+    healthcheck:
+      # -h: during the first start the server listens on its socket only, and is not ready yet
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U admin -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+configs:
+  # In the schema public, where every project finds them. Runs once, when the volume is new.
+  extensions:
+    content: |
+      CREATE EXTENSION IF NOT EXISTS vector;
+      CREATE EXTENSION IF NOT EXISTS hstore;
+      CREATE EXTENSION IF NOT EXISTS pgcrypto;
+      CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+volumes:
+  data:
+    name: shared-postgres-data
+
+networks:
+  default:
+    name: shared-postgres

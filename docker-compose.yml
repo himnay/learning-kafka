@@ -1,7 +1,7 @@
 # Full local stack = the kafka-core stack + observability.
 #
 # kafka-core/docker-compose.yml is the single source of truth for Kafka (3 brokers, KRaft), topic
-# setup, Schema Registry, PostgreSQL, Kafka Connect and Kafdrop; this file only adds Prometheus and
+# setup, Schema Registry, Kafka Connect and Kafdrop; this file only adds Prometheus and
 # Grafana. Both files use the same Compose project name, so `docker compose up -d` here and in
 # kafka-core/ manage the SAME containers and volumes — run either one.
 name: kafka-core
