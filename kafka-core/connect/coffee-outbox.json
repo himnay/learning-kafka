@@ -1,7 +1,7 @@
 {
   "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
   "tasks.max": "1",
-  "database.hostname": "postgres",
+  "database.hostname": "host.docker.internal",
   "database.port": "5432",
   "database.user": "admin",
   "database.password": "admin",

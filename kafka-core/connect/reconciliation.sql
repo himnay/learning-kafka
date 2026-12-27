@@ -1,7 +1,7 @@
 -- Reconciliation: what the producer SENT (events, written by the JDBC sink connector)
 -- vs what the consumers PROCESSED (processed_event, written by consumer-a/-b in the same
 -- DB transaction as the business change). Both are keyed by Kafka (topic, partition, offset).
--- Run: docker exec -i -e PGOPTIONS='-c search_path=library' shared-postgres psql -U admin -d postgres < connect/reconciliation.sql
+-- Run: PGOPTIONS='-c search_path=library' PGPASSWORD=admin psql -h localhost -U admin -d postgres < connect/reconciliation.sql
 
 -- 1. Summary per partition
 SELECT e.kafka_partition                          AS partition,

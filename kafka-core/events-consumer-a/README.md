@@ -260,7 +260,7 @@ factory.setAfterRollbackProcessor(afterRollbackProcessor());
 
 Two different problems, two different fixes:
 
-<img src="images/tables/README/two-different-problems-two-different-fixes.webp" width="700" alt="Table: Two different problems, two different fixes (Duplicate it prevents, Where it lives, How, Config, On in)">
+<img src="images/tables/README/two-different-problems-two-different-fixes.webp" width="860" alt="Table: Two different problems, two different fixes (Duplicate it prevents, Where it lives, How, Config, On in)">
 
 <details><summary>Table as text (to search, copy and use the links)</summary>
 
@@ -296,7 +296,7 @@ Inspect the markers:
 
 ```bash
 # Database: rows and idempotency markers per partition
-docker exec -e PGOPTIONS='-c search_path=library' shared-postgres psql -U admin -d postgres \
+PGOPTIONS='-c search_path=library' PGPASSWORD=admin psql -h localhost -U admin -d postgres \
   -c "select partition_no, count(*) from processed_event group by 1 order by 1"
 ```
 
@@ -564,7 +564,7 @@ book_id INT │ book_name TEXT │ book_author TEXT
 ***Reconciliation*** — [`connect/reconciliation.sql`](../connect/reconciliation.sql) joins the two tables on `(topic, partition, offset)`:
 
 ```bash
-docker exec -i -e PGOPTIONS='-c search_path=library' shared-postgres psql -U admin -d postgres < connect/reconciliation.sql
+PGOPTIONS='-c search_path=library' PGPASSWORD=admin psql -h localhost -U admin -d postgres < connect/reconciliation.sql
 ```
 
 1. ***Summary per partition*** — sent, processed, not processed.
@@ -759,7 +759,7 @@ The consumer-side topics of the learning notes (`learning-messaging-kafka*.md`, 
 2. `KafkaListenerAnnotationBeanPostProcessor` (registered by `@EnableKafka`, which Boot applies) finds every `@KafkaListener`.
 3. For each one the container factory builds a listener container; each container thread creates a `KafkaConsumer`, calls `subscribe()` and runs the `poll()` loop that calls your method.
 
-<img src="images/tables/README/from-kafkalistener-to-a-running-consumer.webp" width="860" alt="Table: From @KafkaListener to a running consumer (KafkaMessageListenerContainer, ConcurrentMessageListenerContainer, batch listener, share container)">
+<img src="images/tables/README/from-kafkalistener-to-a-running-consumer.webp" width="1000" alt="Table: From @KafkaListener to a running consumer (KafkaMessageListenerContainer, ConcurrentMessageListenerContainer, batch listener, share container)">
 
 <details><summary>Table as text (to search, copy and use the links)</summary>
 
@@ -966,7 +966,7 @@ Kafka transactions stop at Kafka. A consumer that writes to a database (or calls
 | `app.coffee.share-group.enabled` | `true` (default) | turns the barista share-group listener on/off ([§13](#13-share-groups-kafka-as-a-queue)) |
 | `spring.jpa.hibernate.ddl-auto` | `validate` | Flyway owns the schema |
 | `spring.jpa.open-in-view` | `false` | no lazy loading outside transactions |
-| `spring.datasource.url` | `jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:postgres}` | compose PostgreSQL by default |
+| `spring.datasource.url` | `jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:postgres}` | the PostgreSQL of the machine by default |
 | `spring.datasource.username/password` | `${POSTGRES_USER:admin}` / `${POSTGRES_PASSWORD:admin}` | local demo credentials; set the env vars elsewhere |
 | `server.port` | `8081` (a) / `8086` (b) | REST (replay) and actuator |
 | `spring.threads.virtual.enabled` | `true` | listener containers run on virtual threads ([§17](#17-consumer-concepts)) |

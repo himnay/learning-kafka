@@ -233,8 +233,9 @@ A failure that ***can*** go away takes another path. When PostgreSQL or Schema R
 
 ### <span style="color:hsl(294,80%,58%)">1. Start the infrastructure</span>
 
+The database is the PostgreSQL 19 installed on the machine itself: `localhost:5432`, database `postgres`, user and password `admin`. All my projects share it, each with its own schema. On a new machine, [install PostgreSQL](https://www.postgresql.org/download/), set `wal_level = logical` in its `postgresql.conf` and create the user with `sudo -u postgres psql -c "create role admin superuser login password 'admin'"`. The containers reach it as `host.docker.internal`, a name that Docker Desktop provides.
+
 ```bash
-docker compose -f kafka-core/docker-compose.postgres.yml up -d --wait   # PostgreSQL, shared by all projects
 docker compose up -d
 ```
 

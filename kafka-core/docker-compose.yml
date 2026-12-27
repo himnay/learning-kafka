@@ -240,7 +240,6 @@ services:
   # the same transaction, so an order committed before the slot exists would never reach Kafka;
   # with the slot in place PostgreSQL keeps every change until Debezium (which reuses both) reads it.
   outbox-slot-init:
-    networks: [default, shared-postgres]
     image: postgres:19
     container_name: kafka-core-outbox-slot-init
     environment:
@@ -248,7 +247,7 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        psql -h postgres -U admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+        psql -h host.docker.internal -U admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
         CREATE SCHEMA IF NOT EXISTS coffee;
         -- only this schema: other projects use the same database
         SELECT 'CREATE PUBLICATION coffee_outbox_publication FOR TABLES IN SCHEMA coffee'
@@ -267,7 +266,6 @@ services:
   # and upserts every record keyed by (topic, partition, offset). The table is a raw copy of
   # what the producer sent, for reconciliation against what the consumers processed.
   kafka-connect:
-    networks: [default, shared-postgres]
     image: confluentinc/cp-kafka-connect:8.3.2
     container_name: kafka-core-kafka-connect
     depends_on:
@@ -355,8 +353,3 @@ volumes:
   kafka-core-kafka-2-data:
   kafka-core-kafka-3-data:
   kafka-core-connect-plugins:       # Debezium plugin, downloaded once by debezium-plugin
-
-networks:
-  # created by docker-compose.postgres.yml, which has to run first
-  shared-postgres:
-    external: true
