@@ -23,7 +23,7 @@ public class OrdersMockDataProducer {
     // Jackson 3: java.time support is built in and ISO-8601 strings are the default
     private static final JsonMapper OBJECT_MAPPER = JsonMapper.builder().build();
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         publishOrders(buildOrders());
     }
 

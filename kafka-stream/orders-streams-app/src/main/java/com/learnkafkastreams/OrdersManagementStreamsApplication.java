@@ -9,7 +9,7 @@ import org.springframework.kafka.annotation.EnableKafkaStreams;
 class OrdersManagementStreamsApplication {
 
 	/** Application entry point. */
-	public static void main(String[] args) {
+	static void main(String[] args) {
 		SpringApplication.run(OrdersManagementStreamsApplication.class, args);
 	}
 

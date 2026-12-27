@@ -7,7 +7,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 class EventsProducerApplication {
 
     /** Application entry point. */
-    public static void main(String[] args) {
+    static void main(String[] args) {
         // Avro >= 1.12.2 only (de)serializes SpecificRecord classes from trusted packages
         // (ClassSecurityValidator); without this, LibraryEvent / CoffeeOrder throw SecurityException.
         System.setProperty("org.apache.avro.SERIALIZABLE_PACKAGES", "com.learnkafka.avro,com.learnavro.domain.generated");
