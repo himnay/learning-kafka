@@ -45,12 +45,19 @@ The cluster, Schema Registry and security live in the [kafka-core README](../REA
 <a id="1-overview"></a>
 ## <span style="color:hsl(230,80%,58%)">1. 🧭 <a name="h-01-overview"><img src="images/icons/heading/README/01-overview.svg" height="36" align="middle" alt="Overview"></a></span>
 
+<img src="images/tables/README/overview.webp" width="700" alt="Table: Overview (library-events, library-events.retry, coffee-orders, coffee-orders)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Overview -->
 | Reads | Group | Does | Section |
 |---|---|---|---|
 | `library-events` | `library-events-listener-group` | writes PostgreSQL (Kafka transaction + idempotent consumer), publishes `library-book-state` | [§2](#2-consumers), [§5](#5-kafka-transactions), [§6](#6-idempotent-consumer) |
 | `library-events.retry` | `library-events-retry-group` | scheduled drain of transient failures | [§7](#retry-topic-and-the-scheduled-drain) |
 | `coffee-orders` | `coffee-orders-listener-group` | logs; `@RetryableTopic` retries | [§2](#2-consumers), [§12](#12-non-blocking-retry-topics-retryabletopic) |
 | `coffee-orders` | `coffee-baristas` (share group) | work queue, per-record acks | [§13](#13-share-groups-kafka-as-a-queue) |
+
+</details>
 
 REST: `ReplayController` on each app ([§16](#16-replaying-records-with-seek)).
 
@@ -142,6 +149,11 @@ Every event carries the base-event metadata (`eventId`, `eventType`, `eventVersi
 
 ***Consumers — handled once, for every event type.***
 
+<img src="images/tables/README/consumers-handled-once-for-every-event-type.webp" width="700" alt="Table: Consumers — handled once, for every event type (EventMetadataMdcInterceptor (a RecordInterceptor on every classic container, incl. retry/DLT ones), logback-spring.xml, ProcessedEventRepository + Flyway V3, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Consumers — handled once, for every event type -->
 | Where | What the base event gives |
 |---|---|
 | `EventMetadataMdcInterceptor` (a `RecordInterceptor` on every classic container, incl. retry/DLT ones) | puts `eventId`, `eventType`, `correlationId` into the logging MDC for the duration of the record; the barista share listener does the same itself (share containers have no interceptor) |
@@ -149,6 +161,8 @@ Every event carries the base-event metadata (`eventId`, `eventType`, `eventVersi
 | `ProcessedEventRepository` + Flyway `V3` | idempotency also by `eventId`: the same event re-sent at a ***new offset*** is skipped ([§6](#6-idempotent-consumer)) |
 | `ReceivedEvent.of(value)` | the base-event view of any received Avro event, used for logging in the library service and coffee listener |
 | Kafka Connect replica | `events` gains `event_id`, `event_type`, `event_version`, `occurred_at`, `event_source`, `correlation_id` ([§11](#11-data-replication-with-kafka-connect-and-reconciliation)) |
+
+</details>
 
 Real consumer log, one record, three lines — all tagged with the same event:
 
@@ -163,6 +177,11 @@ Real consumer log, one record, three lines — all tagged with the same event:
 <a id="4-two-consumers-one-group-consumer-a-and-consumer-b"></a>
 ## <span style="color:hsl(195,80%,58%)">4. 👥 <a name="h-04-two-consumers-one-group-consumer-a-and-consumer-b"><img src="images/icons/heading/README/04-two-consumers-one-group-consumer-a-and-consumer-b.svg" height="36" align="middle" alt="Two consumers, one group: consumer-a and consumer-b"></a></span>
 
+<img src="images/tables/README/two-consumers-one-group-consumer-a-and-consumer-b.webp" width="700" alt="Table: Two consumers, one group: consumer-a and consumer-b (Module, HTTP port, spring.application.name / client-id, Transaction id prefix, group-id (library events), group-id (coffee orders), Listener threads …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Two consumers, one group: consumer-a and consumer-b -->
 | | consumer-a | consumer-b |
 |---|---|---|
 | Module | `events-consumer-a` | `events-consumer-b` |
@@ -173,6 +192,8 @@ Real consumer log, one record, three lines — all tagged with the same event:
 | `group-id` (coffee orders) | `coffee-orders-listener-group` | ***same*** |
 | Listener threads (`spring.kafka.listener.concurrency`) | 1 | 1 |
 | Group protocol | `classic` (default) | `consumer` — KIP-848 ([§15](#15-kip-848-consumer-rebalance-protocol)) |
+
+</details>
 
 - ***Same `group-id` = one logical consumer.*** Kafka gives each partition to exactly one member of the group, so the two apps never process the same partition at the same time.
 - ***Different `group-id`s*** would do the opposite: each app would get *every* record (pub/sub instead of load sharing).
@@ -239,6 +260,11 @@ factory.setAfterRollbackProcessor(afterRollbackProcessor());
 
 Two different problems, two different fixes:
 
+<img src="images/tables/README/two-different-problems-two-different-fixes.webp" width="700" alt="Table: Two different problems, two different fixes (Duplicate it prevents, Where it lives, How, Config, On in)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Two different problems, two different fixes -->
 | | Idempotent ***producer*** | Idempotent ***consumer*** |
 |---|---|---|
 | Duplicate it prevents | a producer ***retry*** writing the same record twice | the same record being ***applied twice*** to the database |
@@ -246,6 +272,8 @@ Two different problems, two different fixes:
 | How | producer id (PID) + per-partition sequence number; the broker drops a repeated sequence | `processed_event` row per `(group, topic, partition, offset)`, inserted in the same DB transaction |
 | Config | `enable.idempotence=true`, `acks=all`, `max.in.flight.requests.per.connection ≤ 5` | Flyway `V2__create_processed_event.sql` + `V3__add_event_id_to_processed_event.sql` + `ProcessedEventRepository` |
 | On in | the producer app and both consumer apps (required by transactions) | both consumer apps, library events only |
+
+</details>
 
 ***Idempotent producer*** — PID + per-partition sequence numbers: [events-producer §6](../events-producer/README.md#6-idempotent-producer). It does ***not*** stop a consumer from processing a record twice.
 
@@ -268,7 +296,7 @@ Inspect the markers:
 
 ```bash
 # Database: rows and idempotency markers per partition
-docker exec kafka-core-postgres psql -U library -d library \
+docker exec kafka-core-postgres psql -U admin -d postgres \
   -c "select partition_no, count(*) from processed_event group by 1 order by 1"
 ```
 
@@ -293,18 +321,31 @@ processor.addNotRetryableExceptions(IllegalArgumentException.class, DataIntegrit
 
 Recovery strategy — `RetryRouter`, the recoverer shared with the drain job, keyed off the **cause chain**:
 
+<img src="images/tables/README/error-handling-retries-recovery-dead-letter-topic.webp" width="700" alt="Table: Error handling: retries, recovery, dead-letter topic (a transient failure anywhere in the cause chain — the database unreachable or briefly overloaded: CannotCreateTransactionException, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Error handling: retries, recovery, dead-letter topic -->
 | Root cause | Behavior |
 |---|---|
 | a ***transient failure*** anywhere in the cause chain — the database unreachable or briefly overloaded: `CannotCreateTransactionException`, `DataAccessResourceFailureException` (incl. `CannotGetJdbcConnectionException`), `TransientDataAccessException`, [`RecoverableDataAccessException`][RecoverableDataAccessException], `SQLTransientException`, `SQLRecoverableException` | Treated as transient — forwarded to **`library-events.retry`** with header `retry-attempt: 1`, same partition number; the scheduled drain job retries it ([below](#retry-topic-and-the-scheduled-drain)) |
 | ***Schema Registry unreachable*** while reading the record: a network error or a `5xx` answer | the same |
 | anything else ([`IllegalArgumentException`][IllegalArgumentException], `DataIntegrityViolationException`, bytes that are not Avro or are cut off, or any other exception that survives all retries) | Routed via [`DeadLetterPublishingRecoverer`][DeadLetterPublishingRecoverer] to **`library-events.DLT`**, same partition number as the original record |
 
+</details>
+
 ***What lands on the DLT*** — the library consumers publish with a [`DelegatingByTypeSerializer`][DelegatingByTypeSerializer] (set by a `DefaultKafkaProducerFactoryCustomizer` bean):
+
+<img src="images/tables/README/failed-record-dlt-value-serializer.webp" width="700" alt="Table: Failed record, DLT value, Serializer (valid Avro, failed in business logic (e.g. unknown id), bytes that are not valid Avro)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
 
 | Failed record | DLT value | Serializer |
 |---|---|---|
 | valid Avro, failed in business logic (e.g. unknown id) | the same `LibraryEvent`, Avro again (subject `library-events.DLT-value`) | `KafkaAvroSerializer` |
 | bytes that are not valid Avro | the ***original bytes, unchanged*** | `ByteArraySerializer` |
+
+</details>
 
 Both carry `kafka_dlt-*` headers (original topic/partition/offset, exception class and message). A DLT reader must handle both kinds of value.
 
@@ -331,12 +372,19 @@ A transient failure (the database or Schema Registry is down) is worth retrying 
 
 <img src="images/diagrams/readme-03-retry-topic-and-the-scheduled-drain.jpg" width="486" alt="Retry topic and the scheduled drain">
 
+<img src="images/tables/README/retry-topic-and-the-scheduled-drain.webp" width="700" alt="Table: Retry topic and the scheduled drain (retry-attempt, producer headers, kafka_dlt-exception-*, kafka_dlt-original-*)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Retry topic and the scheduled drain -->
 | Header | Meaning |
 |---|---|
 | `retry-attempt` | times the record was forwarded to the retry topic: `1` on the first hop, ***replaced*** (not appended) on each hop. The DLT copy keeps it, so "dead-lettered after 3 retries" is visible. A record on `library-events` that already carries it (re-driven from the DLT) starts again at 1. |
 | producer headers | kept |
 | `kafka_dlt-exception-*` | the ***latest*** failure |
 | `kafka_dlt-original-*` | the record's position on `library-events` (first hop only: `setAppendOriginalHeaders(false)`) |
+
+</details>
 
 ***One drain run*** (`RetryTopicDrainer`, `@Scheduled(fixedDelay = app.retry.interval)`, so runs never overlap):
 
@@ -388,6 +436,11 @@ With [`AcknowledgingMessageListener`][AcknowledgingMessageListener] + `MANUAL_IM
 
 [`ContainerProperties.AckMode`][AckMode] decides when the listener container commits the offsets of the records it has processed (Spring Kafka 4.1.2, as of 2026). It only applies while Kafka's own auto-commit is off: with `enable.auto.commit=true` the consumer commits on its own every `auto.commit.interval.ms`, and the ack mode is ignored. Spring Kafka turns auto-commit off unless you set it.
 
+<img src="images/tables/README/ack-modes-when-does-the-container-commit.webp" width="860" alt="Table: Ack modes: when does the container commit? (BATCH (default), RECORD, TIME, COUNT, COUNT_TIME, MANUAL, MANUAL_IMMEDIATE)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Ack modes: when does the container commit? -->
 | Ack mode | The container commits… | Listener gets | Trade-off |
 |---|---|---|---|
 | `BATCH` (default) | once every record from one `poll()` has been processed | the record | fewest commits; a crash replays the rest of that poll |
@@ -397,6 +450,8 @@ With [`AcknowledgingMessageListener`][AcknowledgingMessageListener] + `MANUAL_IM
 | `COUNT_TIME` | whichever of `ackCount` / `ackTime` comes first | the record | both caps |
 | `MANUAL` | only what the listener acknowledged, queued until every record from the poll has been processed | the record + [`Acknowledgment`][Acknowledgment] | the listener decides what counts as done; still one commit per poll |
 | `MANUAL_IMMEDIATE` | at once, when the listener calls `acknowledge()` on the consumer thread (from another thread it is queued like `MANUAL`) | the record + `Acknowledgment` | the commit point is a line of code; one commit per ack |
+
+</details>
 
 - ***Commits are synchronous*** (`commitSync`) by default; `ContainerProperties.setSyncCommits(false)` switches to `commitAsync`.
 - ***An offset is a position, not a per-record flag*** — committing record 8 means "resume at 9", so it also covers an unacknowledged record 7 on the same partition. Not acknowledging a record does not by itself bring it back.
@@ -426,11 +481,18 @@ With [`AcknowledgingMessageListener`][AcknowledgingMessageListener] + `MANUAL_IM
 
 ***Flyway owns the schema*** (`events-consumer-*/src/main/resources/db/migration`), and Hibernate only checks it (`ddl-auto: validate`) — the app fails fast at startup if the entities and tables disagree.
 
+<img src="images/tables/README/database-and-flyway-migrations.webp" width="700" alt="Table: Database and Flyway migrations (V1__create_library_event_and_book.sql, V2__create_processed_event.sql, V3__add_event_id_to_processed_event.sql)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Database and Flyway migrations -->
 | Migration | Creates |
 |---|---|
 | `V1__create_library_event_and_book.sql` | `library_event` (identity primary key, `NEW`/`UPDATE` check) and `book` (one-to-one via `library_event_id`) |
 | `V2__create_processed_event.sql` | `processed_event` — the idempotent-consumer table, primary key `(consumer_group, topic, partition_no, offset_no)` |
 | `V3__add_event_id_to_processed_event.sql` | `processed_event.event_id` (UUID) + unique index `(consumer_group, event_id)` — dedupe by the base event's `eventId` |
+
+</details>
 
 ```
 library_event                         book
@@ -462,6 +524,11 @@ A ***Kafka Connect JDBC sink connector*** reads `library-events` and writes ever
 
 ***How it is wired***
 
+<img src="images/tables/README/how-it-is-wired.webp" width="996" alt="Table: How it is wired (Worker, Own consumer group, Key, Value, Isolation, SMT Flatten$Value, SMT ReplaceField$Value, SMT InsertField$Value, Primary key, Write mode, Table, Errors)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: How it is wired -->
 | Piece | Setting | Why |
 |---|---|---|
 | Worker | `kafka-connect` container, JDBC connector 10.9.9 installed with `confluent-hub` on start | the connector bundles the PostgreSQL driver |
@@ -476,6 +543,8 @@ A ***Kafka Connect JDBC sink connector*** reads `library-events` and writes ever
 | Write mode | `insert.mode=upsert` | a replay after a Connect crash overwrites the same row — idempotent |
 | Table | `auto.create=true`, `auto.evolve=true` | the connector owns `events`; a new optional Avro field becomes a new column |
 | Errors | `errors.tolerance=all` → DLQ `library-events.connect-dlq` (with context headers) | a bad record doesn't stop replication |
+
+</details>
 
 `kafka-connect-init` registers the connector with `PUT /connectors/library-events-jdbc-sink/config`, which creates or updates it, so re-running compose is safe.
 
@@ -495,7 +564,7 @@ book_id INT │ book_name TEXT │ book_author TEXT
 ***Reconciliation*** — [`connect/reconciliation.sql`](../connect/reconciliation.sql) joins the two tables on `(topic, partition, offset)`:
 
 ```bash
-docker exec -i kafka-core-postgres psql -U library -d library < connect/reconciliation.sql
+docker exec -i kafka-core-postgres psql -U admin -d postgres < connect/reconciliation.sql
 ```
 
 1. ***Summary per partition*** — sent, processed, not processed.
@@ -569,6 +638,11 @@ coffee-orders ──fail──▶ coffee-orders-retry-0 (≥1 s) ──fail─�
 
 A ***share group*** (KIP-932, "Queues for Kafka" — GA in Kafka 4.2, as of 2026) reads the same `coffee-orders` topic as a ***work queue***: the `coffee-baristas` group has 2 barista threads in each consumer app (4 in total), and every order is made by exactly one of them.
 
+<img src="images/tables/README/share-groups-kafka-as-a-queue.webp" width="700" alt="Table: Share groups: Kafka as a queue (Unit of work, Members vs partitions, Ordering, Progress, Retries and poison records, Guarantee)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Share groups: Kafka as a queue -->
 | | Consumer group (`coffee-orders-listener-group`) | Share group (`coffee-baristas`) |
 |---|---|---|
 | Unit of work | a ***partition***, owned by one member | a ***record***, handed to any member |
@@ -577,6 +651,8 @@ A ***share group*** (KIP-932, "Queues for Kafka" — GA in Kafka 4.2, as of 2026
 | Progress | committed offset | per-record ***acknowledgement*** (with a lock and a delivery count) |
 | Retries and poison records | the application's job (seek, DLT) | the broker redelivers released records and gives up after `group.share.delivery.count.limit` deliveries |
 | Guarantee | exactly-once into Kafka is possible (transactions) | at-least-once |
+
+</details>
 
 ***When to use which.*** Take a consumer group for order per key, exactly-once into Kafka, stateful processing or replay by offset. Take a share group for independent tasks that take unequal time, where one slow record shouldn't hold up the ones behind it.
 
@@ -628,11 +704,18 @@ kafkaTemplate.send(STATE_TOPIC, saved.getLibraryEventId(), LibraryEventEntityMap
 
 consumer-b sets `spring.kafka.consumer.properties.group.protocol: consumer` — the ***next-generation rebalance protocol*** (GA in Kafka 4.0, opt-in as of 2026). consumer-a stays on `classic`, so the same groups run ***both protocols at once***.
 
+<img src="images/tables/README/kip-848-consumer-rebalance-protocol.webp" width="700" alt="Table: KIP-848 consumer rebalance protocol (Who computes the assignment, Rebalance, Liveness settings)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: KIP-848 consumer rebalance protocol -->
 | | `classic` (consumer-a) | `consumer` / KIP-848 (consumer-b) |
 |---|---|---|
 | Who computes the assignment | the group leader's client | the ***broker*** (group coordinator) |
 | Rebalance | join/sync rounds; eager or cooperative | ***incremental***, member by member — no stop-the-world |
 | Liveness settings | `session.timeout.ms`, `heartbeat.interval.ms` on the client | `group.consumer.*` on the broker (setting the client ones throws `ConfigException`) |
+
+</details>
 
 Real run — one group, mixed members:
 
@@ -676,12 +759,19 @@ The consumer-side topics of the learning notes (`learning-messaging-kafka*.md`, 
 2. `KafkaListenerAnnotationBeanPostProcessor` (registered by `@EnableKafka`, which Boot applies) finds every `@KafkaListener`.
 3. For each one the container factory builds a listener container; each container thread creates a `KafkaConsumer`, calls `subscribe()` and runs the `poll()` loop that calls your method.
 
+<img src="images/tables/README/from-kafkalistener-to-a-running-consumer.webp" width="860" alt="Table: From @KafkaListener to a running consumer (KafkaMessageListenerContainer, ConcurrentMessageListenerContainer, batch listener, share container)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: From @KafkaListener to a running consumer -->
 | Container | Threads | Here |
 |---|---|---|
 | `KafkaMessageListenerContainer` | one consumer, one thread | the children of every concurrent container |
 | `ConcurrentMessageListenerContainer` | `concurrency` children | every listener; `spring.kafka.listener.concurrency: 1` |
 | batch listener | same factory with `setBatchListener(true)` / `@KafkaListener(batch = "true")`: a `List<ConsumerRecord>` per poll | not used |
 | share container | `ShareKafkaListenerContainerFactory`, one `KafkaShareConsumer` per thread | the barista listener ([§13](#13-share-groups-kafka-as-a-queue)) |
+
+</details>
 
 Container factories in these apps: `kafkaListenerContainerFactory` (Kafka transaction + `AfterRollbackProcessor`, library events), `manualAckContainerFactory` (`MANUAL_IMMEDIATE`, [§8](#8-manual-offset-commits)), `coffeeOrdersContainerFactory` (plain, `DefaultErrorHandler`, coffee orders) and `baristaShareContainerFactory`.
 
@@ -695,6 +785,11 @@ Container factories in these apps: `kafkaListenerContainerFactory` (Kafka transa
 - You can't start or stop the fetcher, only `pause()`/`resume()` partitions. Batches stay compressed in memory and are decompressed on `poll()`.
 - ***`max.poll.records` ≠ fetch size*** — `max.poll.records` (500) caps what one `poll()` hands to your code; `fetch.max.bytes` (50 MB) and `max.partition.fetch.bytes` (1 MB) cap what one fetch brings over the network; `fetch.min.bytes` (1 B) waited for up to `fetch.max.wait.ms` (500 ms) is the minimum. With `max.poll.records=30` the rest of a fetch stays buffered for the next `poll()`. The retry drainer uses `max.poll.records=50` ([§7](#retry-topic-and-the-scheduled-drain)).
 
+<img src="images/tables/README/the-poll-loop-and-the-fetcher.webp" width="860" alt="Table: The poll loop and the fetcher (No committed offset — where to start?, How long poll() waits when idle, Pause between polls, Is a consumer stuck?, Dead-consumer detection, Records per poll(), Bytes per fetch, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: The poll loop and the fetcher -->
 | Question | Property (`spring.kafka.…`) | Default |
 |---|---|---|
 | No committed offset — where to start? | `consumer.auto-offset-reset` | `latest` (***`earliest` here***) |
@@ -706,6 +801,8 @@ Container factories in these apps: `kafkaListenerContainerFactory` (Kafka transa
 | Bytes per fetch | `consumer.fetch-min-size` / `fetch-max-wait` / `properties.fetch.max.bytes` / `properties.max.partition.fetch.bytes` | 1 B / 500 ms / 50 MB / 1 MB |
 | One record or a list per call | `listener.type` | `single` |
 | When the offset is committed | `consumer.enable-auto-commit` (Boot: `false`), `listener.ack-mode`, `ack-count`, `ack-time` | `BATCH` |
+
+</details>
 
 ### <span style="color:hsl(280,80%,58%)">Order of consumption</span>
 
@@ -747,6 +844,11 @@ Container factories in these apps: `kafkaListenerContainerFactory` (Kafka transa
 - ***`ErrorHandlingDeserializer`*** turns bad bytes into a `DeserializationException` the handler can dead-letter, instead of a record that fails every `poll()`.
 - ***Patterns*** (Confluent's names):
 
+<img src="images/tables/README/patterns-confluent-s-names.webp" width="700" alt="Table: Patterns (Confluent's names) (1 — stop on error, 2 — dead-letter topic, 3 — retry topics, 4 — ordered retry)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Patterns (Confluent's names) -->
 | Pattern | Idea | Here |
 |---|---|---|
 | 1 — stop on error | halt the partition; every record must succeed in order | no |
@@ -754,9 +856,16 @@ Container factories in these apps: `kafkaListenerContainerFactory` (Kafka transa
 | 3 — retry topics | delayed retries via `-retry-N` topics, main topic keeps flowing, per-key order lost | coffee orders (`@RetryableTopic`, [§12](#12-non-blocking-retry-topics-retryabletopic)); library events' own `library-events.retry` + scheduled drain |
 | 4 — ordered retry | park every later record of a key that is in retry | no |
 
+</details>
+
 - ***Two payload shapes on one DLT*** — a deserialization failure leaves raw `byte[]`, a listener failure the typed object; one value serializer can't send both. The library consumers use `DelegatingByTypeSerializer` ([§7](#7-error-handling-retries-recovery-dead-letter-topic)).
 - ***Pause as backpressure*** — when a dependency is down, pausing the container (it keeps polling, stays in the group, fetches nothing) beats dead-lettering every record. Here a database outage moves records to the retry topic instead.
 
+<img src="images/tables/README/error-handling.webp" width="860" alt="Table: Error handling (CommitFailedException, NoOffsetForPartitionException / OffsetOutOfRangeException, DeserializationException / SerializationException, InvalidGroupIdException, GroupAuthorizationException / …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Error handling -->
 | Exception | Cause | Fix |
 |---|---|---|
 | `CommitFailedException` | member left the group (processing exceeded `max.poll.interval.ms`) before committing | faster processing, smaller `max.poll.records`, larger interval |
@@ -766,6 +875,8 @@ Container factories in these apps: `kafkaListenerContainerFactory` (Kafka transa
 | `GroupAuthorizationException` / `TopicAuthorizationException` | ACLs missing (READ on topic and group) | add ACLs ([kafka-core §11](../README.md#11-security-sasl-scram-over-tls)) |
 | `ConfigException: session.timeout.ms cannot be set when group.protocol=CONSUMER` | classic settings with KIP-848 | remove them |
 | `ProducerFencedException` / `InvalidProducerEpochException` | two instances share a `transactional.id`, or a copied producer factory kept the prefix ([§19](#19-gotchas)) | unique prefix per instance |
+
+</details>
 
 ### <span style="color:hsl(250,80%,58%)">Transactions on the consumer side</span>
 
@@ -821,6 +932,11 @@ Kafka transactions stop at Kafka. A consumer that writes to a database (or calls
 
 ***Consumer apps*** (`application.yml`):
 
+<img src="images/tables/README/consumer-apps-application-yml.webp" width="781" alt="Table: Consumer apps (application.yml) (spring.kafka.bootstrap-servers, spring.kafka.security.protocol, spring.kafka.ssl.trust-store-, spring.kafka.properties.sasl., spring.kafka.properties.schema.registry.url, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Consumer apps (application.yml) -->
 | Property | Value | Why |
 |---|---|---|
 | `spring.kafka.bootstrap-servers` | `localhost:9092` | any broker; clients discover the rest |
@@ -850,11 +966,13 @@ Kafka transactions stop at Kafka. A consumer that writes to a database (or calls
 | `app.coffee.share-group.enabled` | `true` (default) | turns the barista share-group listener on/off ([§13](#13-share-groups-kafka-as-a-queue)) |
 | `spring.jpa.hibernate.ddl-auto` | `validate` | Flyway owns the schema |
 | `spring.jpa.open-in-view` | `false` | no lazy loading outside transactions |
-| `spring.datasource.url` | `jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5435}/${POSTGRES_DB:library}` | compose PostgreSQL by default |
-| `spring.datasource.username/password` | `${POSTGRES_USER:library}` / `${POSTGRES_PASSWORD:library}` | local demo credentials; set the env vars elsewhere |
+| `spring.datasource.url` | `jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:postgres}` | compose PostgreSQL by default |
+| `spring.datasource.username/password` | `${POSTGRES_USER:admin}` / `${POSTGRES_PASSWORD:admin}` | local demo credentials; set the env vars elsewhere |
 | `server.port` | `8081` (a) / `8086` (b) | REST (replay) and actuator |
 | `spring.threads.virtual.enabled` | `true` | listener containers run on virtual threads ([§17](#17-consumer-concepts)) |
 | `spring.kafka.consumer.auto-offset-reset` | `earliest` | a new group reads everything retained |
+
+</details>
 
 The connection settings (TLS, SCRAM, truststore path, plaintext in tests) and the logging setup are the same in every app: [events-producer §11](../events-producer/README.md#11-configuration). The consumers log in as `events-consumer`.
 
@@ -883,6 +1001,11 @@ No Schema Registry container is needed: tests point `schema.registry.url` at ***
 
 54 tests per app, identical in a and b (consumer-b runs them on the KIP-848 protocol):
 
+<img src="images/tables/README/tests.webp" width="860" alt="Table: Tests (RetryRouterTest, RetryTopicDrainerTest, RetryPropertiesTest, RetryTopicIntegrationTest, LibraryEventsConsumerIntegrationTest, LibraryEventsConsumerManualOffsetTest, LibraryEventsConsumerContainerTest, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Tests -->
 | Test class | Tests | What it checks |
 |---|---|---|
 | `RetryRouterTest` | 16 | what is transient and what is not, using the real exception chains of a database outage and of an unreachable Schema Registry; how `retry-attempt` counts, and what a missing, malformed or huge header means |
@@ -894,6 +1017,8 @@ No Schema Registry container is needed: tests point `schema.registry.url` at ***
 | `LibraryEventsConsumerContainerTest` | 4 | the main path again on a real `cp-kafka:8.3.2` broker |
 | `ReplayControllerTest` | 3 | `202`, `409` for a partition of the other app, `400` for a negative offset |
 | `EventMetadataMdcInterceptorTest` | 2 | the event's metadata is in the log context while a record is processed, and gone afterwards |
+
+</details>
 
 The 16 tests of `LibraryEventsConsumerIntegrationTest` are a good place to see each behaviour in code:
 
@@ -927,11 +1052,18 @@ consumer-b  reads offset 41 again, processes it, commits offsets in generation 8
 consumer-a  wakes up: sendOffsetsToTransaction(..., generation 7) → rejected (fenced) → transaction aborts
 ```
 
+<img src="images/tables/README/what-is-zombie-fencing-and-how-does-it-protect-con.webp" width="700" alt="Table: What is zombie fencing, and how does it protect consumer-a and consumer-b? (Duplicate writes from producer retries, Reprocessing after a crash, Zombie instances)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: What is zombie fencing, and how does it protect consumer-a and consumer-b? -->
 | Problem in read → process → write | Fix in these apps |
 |---|---|
 | ***Duplicate writes*** from producer retries | idempotent producer (`enable.idempotence: true`) |
 | ***Reprocessing after a crash*** | state record, retry/DLT forward and consumed offset in ***one Kafka transaction*** ([§5](#5-kafka-transactions)) |
 | ***Zombie instances*** | group generation (the container passes `consumer.groupMetadata()`; so does the retry drainer) + epoch per `transactional.id` |
+
+</details>
 
 - ***Why the prefix is per app*** — `${spring.application.name}-tx-` gives consumer-a and consumer-b different ids. A shared id would make them fence each other on every start ([§4](#4-two-consumers-one-group-consumer-a-and-consumer-b)).
 - ***What fencing can't undo*** — consumer-a's ***database*** transaction may already have committed before it was fenced. Kafka can't roll that back; `processed_event` makes consumer-b's second run a no-op ([§6](#6-idempotent-consumer)).
@@ -992,10 +1124,17 @@ t≈90 s+   attempt → out of app.retry.max-attempts (3) → library-events.DLT
 
 ***Because records fail at two different points.***
 
+<img src="images/tables/README/because-records-fail-at-two-different-points.webp" width="700" alt="Table: Because records fail at two different points (business logic (unknown id, duplicate bookId), bytes that aren't Avro)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Because records fail at two different points -->
 | Failure | What the recoverer has | Published as |
 |---|---|---|
 | business logic (unknown id, duplicate `bookId`) | the deserialized `LibraryEventAvro` | Avro again, subject `library-events.DLT-value` |
 | bytes that aren't Avro | the raw `byte[]` from `ErrorHandlingDeserializer` | the original bytes |
+
+</details>
 
 - One value serializer can't write both, so the consumers' producer factory uses `DelegatingByTypeSerializer` ([§7](#7-error-handling-retries-recovery-dead-letter-topic)). A DLT reader must handle both.
 
@@ -1006,12 +1145,19 @@ t≈90 s+   attempt → out of app.retry.max-attempts (3) → library-events.DLT
 
 ***The last stable offset*** is the position up to which every transaction is decided. An example with four records:
 
+<img src="images/tables/README/the-retry-drainer-sees-nothing-on-a-partition-that.webp" width="700" alt="Table: The retry drainer sees nothing on a partition that clearly has records. Why? (0, 1, 2, 3)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: The retry drainer sees nothing on a partition that clearly has records. Why? -->
 | Offset | Record | Visible with `read_committed`? |
 |---|---|---|
 | 0 | committed | yes |
 | 1 | from the crashed consumer-a, ***still open*** | no, the LSO is 1 |
 | 2 | committed by consumer-b | ***not yet***, it is behind the LSO |
 | 3 | committed by consumer-b | ***not yet*** |
+
+</details>
 
 When the transaction of offset 1 is aborted, the LSO moves to 4. Offsets 2 and 3 become visible, and 1 is skipped.
 

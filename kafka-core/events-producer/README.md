@@ -42,12 +42,19 @@ The cluster, Schema Registry and security live in the [kafka-core README](../REA
 <a id="1-overview"></a>
 ## <span style="color:hsl(230,80%,58%)">1. 🧭 <a name="h-01-overview"><img src="images/icons/heading/README/01-overview.svg" height="36" align="middle" alt="Overview"></a></span>
 
+<img src="images/tables/README/overview.webp" width="700" alt="Table: Overview (POST / PUT /v1/libraryevent, POST /v1/coffee-orders, POST /v1/key-routing, POST /v1/key-routing/partitions/{partition})">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Overview -->
 | Endpoint | Writes to | How |
 |---|---|---|
 | `POST` / `PUT /v1/libraryevent` | `library-events` (Avro) | `LibraryEventProducer` → `KafkaTemplate` ([§5](#5-producers)) |
 | `POST /v1/coffee-orders` | PostgreSQL schema `coffee` → `coffee-orders` | transactional outbox + Debezium ([§8](#8-transactional-outbox-for-coffee-orders-debezium)) |
 | `POST /v1/key-routing` | `key-routing` (String) | `KeyRoutingProducer` + `KeySubstringPartitioner` ([§7](#7-custom-partitioner-and-compression)) |
 | `POST /v1/key-routing/partitions/{partition}` | `key-routing` (String) | explicit partition, partitioner skipped ([§5](#5-producers)) |
+
+</details>
 
 ```bash
 # from the repo root, after `docker compose up -d` in kafka-core (kafka-core §8)
@@ -98,11 +105,18 @@ curl -X POST localhost:8080/v1/coffee-orders -H 'Content-Type: application/json'
 - ***Registered as subject `library-events-value`*** the first time the producer sends.
 - ***Three shapes, two mappings*** — each side still keeps its own Java model, and only the Avro record crosses the wire:
 
+<img src="images/tables/README/the-library-event-libraryevent-avsc.webp" width="700" alt="Table: The library event: LibraryEvent.avsc (producer REST layer, on the wire, consumer database)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: The library event: LibraryEvent.avsc -->
 | Where | Type | Role |
 |---|---|---|
 | producer REST layer | `com.learnkafka.domain.LibraryEvent` (record + Bean Validation) | validated HTTP input |
 | on the wire | `com.learnkafka.avro.LibraryEventAvro` (generated) | `LibraryEventAvroMapper.toAvro()` in the producer |
 | consumer database | `com.learnkafka.entity.LibraryEvent` (JPA [`@Entity`][Entity]) | `LibraryEventEntityMapper.toEntity()` in the consumers |
+
+</details>
 
 - ***Key*** = `libraryEventId` (an [`Integer`][Integer], [`IntegerSerializer`][IntegerSerializer]/[`IntegerDeserializer`][IntegerDeserializer]). Events for the *same* id always land on the same partition, which preserves per-entity ordering — an `UPDATE` must never be processed before the `NEW` that created it, and per-partition ordering is Kafka's only ordering guarantee.
 - ***NEW events have a `null` key***, so the producer's sticky partitioner batches them onto one partition at a time. Keyed UPDATE events spread by key hash.
@@ -114,6 +128,11 @@ curl -X POST localhost:8080/v1/coffee-orders -H 'Content-Type: application/json'
 
 Every event — library events and coffee orders, on the producer and on the consumer side — carries the same ***base-event metadata***:
 
+<img src="images/tables/README/base-event-common-metadata-for-every-event.webp" width="700" alt="Table: Base event: common metadata for every event (eventId, eventType, eventVersion, occurredAt, source, correlationId)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Base event: common metadata for every event -->
 | Field | Type | Meaning |
 |---|---|---|
 | `eventId` | UUID | unique per event; consumers dedupe on it |
@@ -122,6 +141,8 @@ Every event — library events and coffee orders, on the producer and on the con
 | `occurredAt` | timestamp-millis | when the event happened |
 | `source` | string | producing application (`spring.application.name`) |
 | `correlationId` | string or null | ties the event to the request that caused it (`X-Correlation-Id` header) |
+
+</details>
 
 ***In Avro: composition, not inheritance.*** Avro records can't extend each other, so the base event is its own named record, `EventMetadataAvro` (`schemas/src/main/avro/EventMetadata.avsc`), and every event schema embeds it as its first field:
 
@@ -172,11 +193,18 @@ All coffee schemas live in `schemas/src/main/avro/` next to `LibraryEvent.avsc`.
 
 Three send methods, each demonstrating a different Spring Kafka [`KafkaTemplate`][KafkaTemplate] usage pattern. The template's value type is the ***generated Avro class***, `KafkaTemplate<Integer, LibraryEventAvro>`:
 
+<img src="images/tables/README/libraryeventproducer-events-producer.webp" width="700" alt="Table: LibraryEventProducer (events-producer) (sendLibraryEventWithHeaders(), sendLibraryEvent(), sendLibraryEventSynchronous())">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: LibraryEventProducer (events-producer) -->
 | Method                          | Used by                                       | Behavior |
 |---------------------------------|-----------------------------------------------|----------|
 | `sendLibraryEventWithHeaders()` | `POST` / `PUT /v1/libraryevent`               | Async send via an explicit [`ProducerRecord`][ProducerRecord] carrying a custom header `event-source: scanner`; returns a [`CompletableFuture`][CompletableFuture] the controller does not block on |
 | `sendLibraryEvent()`            | available, not wired to a controller endpoint | Async send using `kafkaTemplate.sendDefault()` (the configured default topic) — no custom headers |
 | `sendLibraryEventSynchronous()` | available, not wired to a controller endpoint | Blocks up to 1 second via `.get(1, TimeUnit.SECONDS)` — for when the caller genuinely needs a confirmed offset before responding |
+
+</details>
 
 `LibraryEventsController` calls `sendLibraryEventWithHeaders()` for both `POST` (sets `LibraryEventType.NEW`, and 400s if a `libraryEventId` is sent — the consumers' database assigns it) and `PUT` (sets `LibraryEventType.UPDATE`, and 400s if `libraryEventId` is missing). Both stamp the base-event metadata (eventId, type, time, source, optional `X-Correlation-Id`, [§3](#3-base-event-common-metadata-for-every-event)) and return it in the response, and they return `201`/`200` ***without waiting for the broker's answer***. A send that fails later is only seen by the `whenComplete()` callback, which logs it. The caller gets a fast answer, but the answer doesn't say whether the event reached the topic ([§14.2](#14-2-201-but-no-event)).
 
@@ -270,11 +298,18 @@ The producer collects records in its ***record accumulator***, one open batch pe
 
 The partition's leader remembers the ***last 5 batches*** of each PID and compares every new batch with them:
 
+<img src="images/tables/README/sequence-numbers-per-partition.webp" width="700" alt="Table: Sequence numbers per partition (starts right after the last sequence, has the same range as one of the last 5, leaves a gap)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Sequence numbers per partition -->
 | The new batch | The broker |
 |---|---|
 | starts right after the last sequence | stores it |
 | has the same range as one of the last 5 | acknowledges it with the original offset and stores nothing: it was a retry |
 | leaves a gap | rejects it with `OUT_OF_ORDER_SEQUENCE`, so the order can't change; the producer sends the missing batch first |
+
+</details>
 
 `kafka-dump-log --deep-iteration --print-data-log --files <segment>.log` shows `producerId`, `baseSequence` and `lastSequence` of every stored batch.
 
@@ -283,6 +318,11 @@ The partition's leader remembers the ***last 5 batches*** of each PID and compar
 
 A PID belongs to ***one producer object***, not to the application, the host or the `client.id`. The object keeps it until it is closed; a new object always gets a new one. This app creates two producers, one for library events and one for key routing, each at its first send. So it uses two PIDs per run.
 
+<img src="images/tables/README/how-long-a-pid-lives.webp" width="700" alt="Table: How long a PID lives (The app restarts, or a second instance starts, The producer is closed and created again inside the running app, A send fails so that the sequences are uncertain, for example …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: How long a PID lives -->
 | What happens | PID | Epoch |
 |---|---|---|
 | The app restarts, or a second instance starts | new | 0 |
@@ -292,17 +332,26 @@ A PID belongs to ***one producer object***, not to the application, the host or 
 | A ***transactional*** producer restarts with the same `transactional.id` | same | +1, which shuts out the old instance ([§14.1](#14-1-zombie-fencing)) |
 | A transactional producer comes back after its id was unused for 7 days (`transactional.id.expiration.ms`), or its epochs are used up | new | 0 |
 
+</details>
+
 The consequence: the broker recognises a retry only from the same producer object. If the app dies before it sees the acknowledgement and something sends the record again after the restart, the topic holds it twice.
 
 ### <span style="color:hsl(320,80%,58%)">Kafka transactions: why events-producer doesn't use them</span>
 
 `events-producer` sets ***no*** `spring.kafka.producer.transaction-id-prefix`, so its `KafkaTemplate` is not transactional and Boot creates no `KafkaTransactionManager`. That is a choice, not a gap:
 
+<img src="images/tables/README/kafka-transactions-why-events-producer-doesn-t-use.webp" width="700" alt="Table: Kafka transactions: why events-producer doesn't use them (one library event per request, one partition, one key-routing record per request, coffee order row and its event)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Kafka transactions: why events-producer doesn't use them -->
 | Write | Needs | What this app uses |
 |---|---|---|
 | one library event per request, one partition | no duplicates from retries | ***idempotent producer*** — exactly-once per partition within a producer session, no coordinator round trips |
 | one key-routing record per request | same | idempotent producer |
 | coffee order row ***and*** its event | PostgreSQL and Kafka atomically | ***transactional outbox*** — a Kafka transaction can't include PostgreSQL (no XA), so the event is written in the database transaction and Debezium publishes it ([§8](#8-transactional-outbox-for-coffee-orders-debezium)) |
+
+</details>
 
 - ***A transaction would only add cost here*** — each request would need extra round trips to the transaction coordinator and a commit marker in the partition, and every `read_committed` consumer waits while a transaction is open.
 - ***The consumer apps do use them*** — there the state record, the retry-topic forward and the DLT record commit together with the consumed offset ([events-consumer §5](../events-consumer-a/README.md#5-kafka-transactions)).
@@ -315,10 +364,17 @@ The consequence: the broker recognises a retry only from the same producer objec
 
 The producer app has one custom Kafka partitioner and one partition rule. `KeySubstringPartitioner` is plugged into ***one template only*** (`partitioner.class` is a config override when that template is built). `VipPartitionRule` is not a Kafka partitioner at all: Debezium, not the app, sends coffee orders, so the rule's result is stored in the outbox row ([§8](#8-transactional-outbox-for-coffee-orders-debezium)). Library events keep Kafka's built-in partitioner, including ***sticky partitioning*** for their null keys, which any custom partitioner would turn off.
 
+<img src="images/tables/README/custom-partitioners-and-compression.webp" width="700" alt="Table: Custom partitioners and compression (VipPartitionRule (outbox), KeySubstringPartitioner)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Custom partitioners and compression -->
 | Partitioner | Topic | Decides by | Guarantee |
 |---|---|---|---|
 | `VipPartitionRule` (outbox) | `coffee-orders` | the ***customer name*** in the order | VIP orders get partition 0 ***to themselves*** |
 | `KeySubstringPartitioner` | `key-routing` | a ***substring of the key*** | every key containing the substring lands on ***one*** partition |
+
+</details>
 
 ### <span style="color:hsl(96,80%,50%)">`VipPartitionRule`: reserve a partition</span>
 
@@ -365,6 +421,11 @@ return Utils.toPositive(Utils.murmur2(keyBytes)) % numPartitions;   // no match:
 
 Try it with the Insomnia folder ***Kafka Core — Key routing***: `POST /v1/key-routing` with `{"key": "...", "message": "..."}`. Real run on the 3-broker cluster:
 
+<img src="images/tables/README/keysubstringpartitioner-keys-that-share-a-substrin.webp" width="700" alt="Table: KeySubstringPartitioner: keys that share a substring share a partition (order-VIP-1001, member-7-VIP, US-VIP-9, branch-UK-12, UK-branch-3, order-US-42, order-12345, order-vip-1)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: KeySubstringPartitioner: keys that share a substring share a partition -->
 | Key | `matchedSubstring` | Partition |
 |---|---|---|
 | `order-VIP-1001` | `VIP` | 0 |
@@ -375,6 +436,8 @@ Try it with the Insomnia folder ***Kafka Core — Key routing***: `POST /v1/key-
 | `order-US-42` | `US` | 2 |
 | `order-12345` | `null`: whole key hashed | 1 |
 | `order-vip-1` | `null`: case-sensitive | 2 |
+
+</details>
 
 The topic agrees:
 
@@ -402,6 +465,11 @@ Every producer in the repo compresses with ***zstd***: the three kafka-core apps
 - ***Consumers decompress transparently*** — the codec is in the batch header; consumers need no setting.
 - ***Why not compress the payload in our own code?*** — the bytes must stay plain Avro (magic byte + schema id + data) for the consumers, Kafka Connect and Kafdrop, and one 125-byte record barely compresses on its own. Batch compression is where the gain is.
 
+<img src="images/tables/README/compression-in-the-producer-before-the-send.webp" width="700" alt="Table: Compression: in the producer, before the send (compression-type, linger.ms, batch.size, compression.zstd.level)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Compression: in the producer, before the send -->
 | Setting | Value | Why |
 |---|---|---|
 | `compression-type` | `zstd` | best ratio of the four codecs (`gzip`, `snappy`, `lz4`, `zstd`); `lz4` is the low-CPU alternative |
@@ -409,13 +477,21 @@ Every producer in the repo compresses with ***zstd***: the three kafka-core apps
 | `batch.size` | `16384` (default) | upper bound of one batch, per partition |
 | `compression.zstd.level` | `3` (default) | KIP-390 (Kafka 3.8+): higher is smaller and slower |
 
+</details>
+
 ***Measured*** on the 3-broker cluster with 200 concurrent `POST /v1/libraryevent` calls, read with `kafka-dump-log` on `library-events-0`. Each record's Avro value is 125 bytes, about 155 bytes in a batch with its header and length fields, plus 61 bytes per batch header:
+
+<img src="images/tables/README/batch-records-raw-computed-zstd-on-disk.webp" width="700" alt="Table: Batch, Records, Raw (computed), zstd, on disk (sent on its own, from the burst, from the burst)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
 
 | Batch | Records | Raw (computed) | zstd, on disk |
 |---|---|---|---|
 | sent on its own | 1 | ~216 B | 215 B: nothing saved |
 | from the burst | 20 | ~3,160 B | 767 B (24%) |
 | from the burst | 30 | ~4,710 B | 1,120 B (24%) |
+
+</details>
 
 - ***Producer metric*** `compression-rate-avg` (compressed batch ÷ raw batch) during that run: ***0.26*** for library events. Key-routing sends one record at a time, and there zstd made the batches ***bigger*** (1.25). The consumer apps' transactional producers write one record per transaction, so they sit around ***1.2***: compression pays off only once records share a batch.
 - ***Watch it*** — Grafana ***Learning Kafka*** → ***Producers*** → ***Compression ratio*** and ***Bytes sent per second***, per `client_id`. Or ask the app: `/actuator/metrics/kafka.producer.compression.rate.avg?tag=client.id:events-producer-producer-1`.
@@ -435,10 +511,17 @@ Writing to a database ***and*** to Kafka in one request is a ***dual write***: t
 
 Schema `coffee` (Flyway, `V1__create_coffee_order_and_outbox_event.sql`) in the same `library` database as the consumers' tables:
 
+<img src="images/tables/README/what-the-producer-writes.webp" width="700" alt="Table: What the producer writes (coffee_order, outbox_event)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: What the producer writes -->
 | Table | Columns | Role |
 |---|---|---|
 | `coffee_order` | `id`, `name`, `nick_name`, `store_id`, `status`, `pick_up`, `ordered_time` | the business row |
 | `outbox_event` | `id` (event id), `aggregatetype` (= topic `coffee-orders`), `aggregateid` (order id = key), `type` (`CoffeeOrder.PLACED`), `payload` (`bytea`), `partition_no`, `correlation_id`, `created_at` | the event, exactly as it should reach Kafka |
+
+</details>
 
 - ***One transaction*** — `CoffeeOrderService.place` (`@Transactional`) inserts the order, then `OutboxRepository.append` inserts the event ***and deletes it again*** before the commit. Order and event commit together or not at all.
 - ***Why delete at once*** — Debezium reads the WAL, not the table. The INSERT is in the log; the router turns it into the Kafka record and drops the DELETE. The table stays empty, needs no clean-up job, and a connector snapshot can never re-send old events.
@@ -449,6 +532,11 @@ Schema `coffee` (Flyway, `V1__create_coffee_order_and_outbox_event.sql`) in the 
 
 [`connect/coffee-outbox.json`](../connect/coffee-outbox.json), registered by `kafka-connect-init` next to the JDBC sink ([events-consumer §11](../events-consumer-a/README.md#11-data-replication-with-kafka-connect-and-reconciliation)):
 
+<img src="images/tables/README/the-connector.webp" width="671" alt="Table: The connector (connector.class, plugin.name, slot.name / publication.name, publication.autocreate.mode, table.include.list, snapshot.mode, heartbeat.interval.ms, extended.headers.enabled, value.converter, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: The connector -->
 | Option | Value | Why |
 |---|---|---|
 | `connector.class` | `io.debezium.connector.postgresql.PostgresConnector` | Debezium ***3.7.0.Final*** (as of 2026), downloaded by the one-shot `debezium-plugin` service: Confluent Hub only has 3.2.x and the Connect image has no `curl` |
@@ -463,6 +551,8 @@ Schema `coffee` (Flyway, `V1__create_coffee_order_and_outbox_event.sql`) in the 
 | `key.converter` | `StringConverter` | the order id as a String key, as before |
 | `transforms.outbox.*` | `EventRouter`, `route.by.field=aggregatetype`, `route.topic.replacement=${routedByValue}`, `table.field.event.key=aggregateid` | topic = `coffee-orders`, key = the order id |
 | `transforms.outbox.table.fields.additional.placement` | `type:header:event-type,correlation_id:header:correlation-id,partition_no:partition` | two headers, and the partition the producer chose |
+
+</details>
 
 PostgreSQL runs with `wal_level=logical` (compose `command`). The `library` user is a superuser in the official image, so it may replicate and create the publication.
 
@@ -479,7 +569,7 @@ PostgreSQL runs with `wal_level=logical` (compose `command`). The `library` user
 
 ```bash
 curl -s localhost:8083/connectors/coffee-outbox/status        # connector and task RUNNING
-docker exec kafka-core-postgres psql -U library -d library \
+docker exec kafka-core-postgres psql -U admin -d postgres \
   -c "select slot_name, plugin, active, confirmed_flush_lsn from pg_replication_slots"
 ```
 
@@ -553,12 +643,19 @@ Before the first `send()`, the client only knows `bootstrap-servers: localhost:9
 
 ### <span style="color:hsl(160,80%,45%)">Serializers</span>
 
+<img src="images/tables/README/serializers.webp" width="700" alt="Table: Serializers (Built-in, JSON (Spring Kafka 4), Schema-based, Custom)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Serializers -->
 | Kind | Classes | Used here |
 |---|---|---|
 | Built-in | `StringSerializer`, `IntegerSerializer`, `LongSerializer`, `ByteArraySerializer`, `UUIDSerializer`, … | `IntegerSerializer` (library keys), `StringSerializer` (key routing) |
 | JSON (Spring Kafka 4) | `JacksonJsonSerializer` (Jackson 3); `JsonSerializer` is deprecated for removal since 4.0 | no |
 | Schema-based | `KafkaAvroSerializer`, Protobuf and JSON Schema serializers backed by Schema Registry | `KafkaAvroSerializer` for library events and the coffee outbox payload ([kafka-core §4](../README.md#4-why-avro--schema-registry-instead-of-json)) |
 | Custom | implement `Serializer<T>` — `byte[] serialize(String topic, T data)` | no |
+
+</details>
 
 - ***Custom serializer*** — the place to drop or encrypt sensitive fields before bytes leave the app. Return `null` for `null`, or tombstones stop working; throw `SerializationException` on failure.
 - ***JSON type headers*** — with `spring.json.add.type.headers=true` (default) the ***serializer*** adds a `__TypeId__` header naming the producer's class; consumers either map it (`spring.json.type.mapping`) or must trust its package. Avro needs none of this: the schema id in the payload tells the consumer what it reads.
@@ -575,6 +672,11 @@ Before the first `send()`, the client only knows `bootstrap-servers: localhost:9
 
 ### <span style="color:hsl(10,80%,58%)">`acks`, `min.insync.replicas`, retries</span>
 
+<img src="images/tables/README/acks-min-insync-replicas-retries.webp" width="860" alt="Table: Acks, min.insync.replicas, retries (acks=0, acks=1, acks=all (-1), min.insync.replicas, retries, retry.backoff.ms / retry.backoff.max.ms)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Acks, min.insync.replicas, retries -->
 | Setting | Meaning | Default (Kafka 4) | Here |
 |---|---|---|---|
 | `acks=0` | don't wait for the broker: lowest latency, loss possible | — | — |
@@ -583,6 +685,8 @@ Before the first `send()`, the client only knows `bootstrap-servers: localhost:9
 | `min.insync.replicas` | ***broker/topic*** setting: how many replicas must be in sync for an `acks=all` write; ignored for `acks=0/1` | `1` | `2` on every topic (RF 3) |
 | `retries` | resend attempts on retriable errors | `2147483647`, bounded by `delivery.timeout.ms` (120 s) | `10`, so a batch the broker keeps rejecting fails after about 10 s |
 | `retry.backoff.ms` / `retry.backoff.max.ms` | backoff between retries; exponential from the first to the second since Kafka 3.7 (KIP-580) | `100` / `1000` ms | `1000` (so a flat 1 s) |
+
+</details>
 
 - ***`min.insync.replicas` above the replication factor*** can never be met: every `acks=all` write fails with `NotEnoughReplicasException`.
 - ***Usually you tune `delivery.timeout.ms`, not `retries`*** — it is the total time a record may take, retries included. This app's `retries: 10` ends earlier.
@@ -617,6 +721,11 @@ The producer app does ***not*** use Kafka transactions: library events need no a
 
 ### <span style="color:hsl(0,80%,58%)">Send errors and what they mean</span>
 
+<img src="images/tables/README/send-errors-and-what-they-mean.webp" width="748" alt="Table: Send errors and what they mean (TimeoutException: Topic X not present in metadata after 60000 ms, TimeoutException: Partition 7 of topic … is not present in metadata, BufferExhaustedException, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Send errors and what they mean -->
 | Exception | Cause | Fix |
 |---|---|---|
 | `TimeoutException: Topic X not present in metadata after 60000 ms` | `send()` waited `max.block.ms` for metadata: topic missing (auto-create off), broker unreachable, wrong `advertised.listeners` | create the topic, fix bootstrap / listeners. The record never reached the accumulator, so retries don't apply |
@@ -631,10 +740,17 @@ The producer app does ***not*** use Kafka transactions: library events need no a
 | `TopicAuthorizationException: Not authorized to access topics: [...]` | the user has no `Describe` or no `Write` on that topic | grant both ([§14.11](#14-11-topic-authorization-failed)) |
 | `SaslAuthenticationException` | wrong SCRAM user or password ([kafka-core §11](../README.md#11-security-sasl-scram-over-tls)) | fix `KAFKA_USERNAME` / `KAFKA_PASSWORD` |
 
+</details>
+
 - ***Retain and recover failed records*** — a failed send is lost unless the app stored it first. Library events only log it, usually after the HTTP response has gone out; coffee orders store the event in the outbox before anything is sent, which is the systematic version of "save failed records, retry later".
 
 ### <span style="color:hsl(250,80%,58%)">Large messages</span>
 
+<img src="images/tables/README/large-messages.webp" width="700" alt="Table: Large messages (producer, broker, topic, broker replication, consumer)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Large messages -->
 | Side | Setting | Default |
 |---|---|---|
 | producer | `max.request.size` | 1 MB |
@@ -642,6 +758,8 @@ The producer app does ***not*** use Kafka transactions: library events need no a
 | topic | `max.message.bytes` | broker value |
 | broker replication | `replica.fetch.max.bytes` | 1 MB |
 | consumer | `max.partition.fetch.bytes` / `fetch.max.bytes` | 1 MB / 50 MB |
+
+</details>
 
 - Raise them together, or the record is rejected at the first one that is too small. Since KIP-74 an oversized batch no longer blocks replication or a consumer, but small limits mean one record per fetch.
 - ***Claim-check pattern*** — store a big payload in object storage and publish only a reference. This app's records are about 125 bytes, so it keeps every default.
@@ -661,6 +779,11 @@ The producer app does ***not*** use Kafka transactions: library events need no a
 
 Kafka producer settings are in [§5](#5-producers) (`acks`, retries, idempotence, `linger.ms`) and [§7](#7-custom-partitioner-and-compression) (compression). The rest:
 
+<img src="images/tables/README/configuration.webp" width="860" alt="Table: Configuration (server.port, spring.threads.virtual.enabled, spring.kafka.template.default-topic, spring.datasource.*, spring.flyway.schemas, app.coffee.partitions, app.coffee.outbox-slot / …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Configuration -->
 | Property | Value | Why |
 |---|---|---|
 | `server.port` | `8080` | REST API |
@@ -672,6 +795,8 @@ Kafka producer settings are in [§5](#5-producers) (`acks`, retries, idempotence
 | `app.coffee.vip-customers` | `Ada,Grace` | customers whose orders get partition 0 to themselves ([§7](#7-custom-partitioner-and-compression)) |
 | `app.key-routing.substring-partitions` | `VIP=0,UK,US` | rules for `KeySubstringPartitioner` ([§7](#7-custom-partitioner-and-compression)) |
 | `management.endpoints.web.exposure.include` | `health,info,metrics,prometheus` | Prometheus scrapes `/actuator/prometheus` |
+
+</details>
 
 #### <span style="color:hsl(188,80%,45%)">Clients</span>
 
@@ -722,6 +847,11 @@ No Schema Registry container is needed: tests point `schema.registry.url` at ***
 
 `schemas` has 5 tests (`EventMetadataTest`: Java ↔ Avro round trip, reading metadata from any event, old events without it). `events-producer` has 56:
 
+<img src="images/tables/README/tests.webp" width="790" alt="Table: Tests (Library events, Coffee orders, Key routing)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Tests -->
 | Area | Test class | What it checks |
 |---|---|---|
 | Library events | `LibraryEventControllerUnitTest` | metadata stamping, `X-Correlation-Id`, `400` for a NEW with an id and for invalid input |
@@ -737,6 +867,8 @@ No Schema Registry container is needed: tests point `schema.registry.url` at ***
 | Key routing | `KeySubstringPartitionerTest` | pinned and hashed substrings, first match wins, unmatched keys like Kafka's own partitioner, case, keyless records, bad rules |
 | | `KeyRoutingProducerTest`, `KeyRoutingIntegrationTest` | `201` and `400` answers; `VIP` → 0, `UK` → 1, `US` → 2 through a real producer |
 | | `ExplicitPartitionIntegrationTest` | a VIP key sent to partition 2 lands on 2; a missing partition is a `400` at once, not a 60 s wait |
+
+</details>
 
 ```bash
 cd kafka-core && mvn -pl schemas,events-producer clean install
@@ -773,6 +905,11 @@ A  wakes up: send() / commitTransaction() with epoch 5   → ProducerFencedExcep
 
 Not every failure is hidden like this. What `send()` can't do itself, it reports to the caller:
 
+<img src="images/tables/README/post-v1-libraryevent-answered-201-but-the-event-ne.webp" width="700" alt="Table: POST /v1/libraryevent answered 201, but the event never reached Kafka. How? (Schema Registry unreachable and the schema isn't cached, Kafka unreachable since the app started, so the client doesn't know the …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: POST /v1/libraryevent answered 201, but the event never reached Kafka. How? -->
 | What went wrong | When | The caller gets |
 |---|---|---|
 | Schema Registry unreachable and the schema isn't cached | inside `send()`, after a few seconds of retries | `500` |
@@ -781,6 +918,8 @@ Not every failure is hidden like this. What `send()` can't do itself, it reports
 | Too few replicas in sync (`min.insync.replicas`) | after `send()`; the client gives up after 10 retries, about 10 s | `201`, event lost |
 | The app is killed before the record left its memory | after `send()` | `201`, event lost, and no log line either |
 
+</details>
+
 There are two ways to close the gap. Wait for the result (`sendLibraryEventSynchronous()`, or `.get()` with a timeout) and answer `503` when it fails; every request then takes as long as Kafka does. Or store the event first and publish it later, as coffee orders do: their `201` means "committed in PostgreSQL", and Debezium publishes even after a Kafka outage ([§8](#8-transactional-outbox-for-coffee-orders-debezium)).
 
 <a id="14-3-why-not-save-the-coffee-order-and-then-call"></a>
@@ -788,11 +927,18 @@ There are two ways to close the gap. Wait for the result (`sendLibraryEventSynch
 
 ***That is a dual write: two systems, no shared transaction.***
 
+<img src="images/tables/README/that-is-a-dual-write-two-systems-no-shared-transac.webp" width="700" alt="Table: That is a dual write: two systems, no shared transaction (DB commit, then send(), send(), then DB commit, send() inside @Transactional)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: That is a dual write: two systems, no shared transaction -->
 | Order | Crash between the two | Result |
 |---|---|---|
 | DB commit, then `send()` | after the commit | order stored, event lost forever |
 | `send()`, then DB commit | after the send | event published for an order that doesn't exist |
 | `send()` inside `@Transactional` | DB rollback after the send | same: the event is already out |
+
+</details>
 
 - ***The outbox removes the second write*** — order and event row commit in one PostgreSQL transaction; Debezium turns the committed row into the Kafka record ([§8](#8-transactional-outbox-for-coffee-orders-debezium)).
 - ***Cost*** — at-least-once to Kafka (a connector restart can resend), so consumers that change state must dedupe on the event id header.
@@ -828,6 +974,11 @@ There are two ways to close the gap. Wait for the result (`sendLibraryEventSynch
 
 ***Everything whose schema id is already cached; nothing that needs a new lookup.***
 
+<img src="images/tables/README/everything-whose-schema-id-is-already-cached-nothi.webp" width="700" alt="Table: Everything whose schema id is already cached; nothing that needs a new lookup (Library events, schema used since the app started, Library events, first send after a restart, Coffee orders, schema cached, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Everything whose schema id is already cached; nothing that needs a new lookup -->
 | Path | Registry down |
 |---|---|
 | Library events, schema used since the app started | works — `KafkaAvroSerializer` caches the id |
@@ -835,6 +986,8 @@ There are two ways to close the gap. Wait for the result (`sendLibraryEventSynch
 | Coffee orders, schema cached | works |
 | Coffee orders, first order after a restart | `CoffeeOrderPayloadSerializer` throws inside `CoffeeOrderService.place`, the transaction rolls back, no order is stored and the caller gets an error |
 | Key routing | works — plain Strings, no registry |
+
+</details>
 
 - ***Consumers*** have their own cache of writer schemas by id; new ids need the registry ([events-consumer §21](../events-consumer-a/README.md#21-q-and-a)).
 
@@ -922,11 +1075,17 @@ docker exec kafka-core-kafka-1 kafka-transactions --bootstrap-server kafka-1:290
 
 ***Because the user may not look up this topic (`Describe`) or not write to it (`Write`).*** The broker checks the first when the producer asks who leads the partitions, and the second when the records arrive. The client doesn't retry the send.
 
+<img src="images/tables/README/topicauthorizationexception-clusterauthorizationex.webp" width="700" alt="Table: TopicAuthorizationException, ClusterAuthorizationException (§14.9) (Refused, Missing, Broker log at INFO)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
 | | `TopicAuthorizationException` | `ClusterAuthorizationException` ([§14.9](#14-9-cluster-authorization-failed)) |
 |---|---|---|
 | Refused | looking up or writing to one topic | getting a producer ID |
 | Missing | `Describe` or `Write` on ***this*** topic | `Write` on ***any*** topic |
 | Broker log at INFO | every refusal, with the user name it saw | nothing |
+
+</details>
 
 If no ACL matches the user at all, both are refused, and the sends fail with this exception.
 
@@ -939,12 +1098,19 @@ Typical causes and a step-by-step diagnosis: [When the broker refuses a producer
 
 ***"No producer ID". It is a placeholder, not an error.*** Real IDs start at 0, and the epoch uses `-1` in the same way. What it tells you depends on where you see it:
 
+<img src="images/tables/README/what-does-producerid-1-mean.webp" width="700" alt="Table: What does producerId=-1 mean? (InitProducerIdRequestData(… producerId=-1, producerEpoch=-1), client log at DEBUG, InitProducerIdResponseData(… errorCode=31, producerId=-1 …), client log at TRACE, ProducerId …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: What does producerId=-1 mean? -->
 | Where | What it means |
 |---|---|
 | `InitProducerIdRequestData(… producerId=-1, producerEpoch=-1)`, client log at DEBUG | the producer has no ID and is asking for one. An idempotent producer always asks this way, also when it was refused before |
 | `InitProducerIdResponseData(… errorCode=31, producerId=-1 …)`, client log at TRACE | the broker refused, so it sent no ID ([§14.9](#14-9-cluster-authorization-failed)) |
 | `ProducerId set to -1 with epoch -1`, client log at INFO | the producer has used up its 32,767 epochs ([§6](#6-3-how-long-a-pid-lives)) and dropped its ID. It asks for a new one next |
 | `producerId: -1` in `kafka-dump-log` | the batch was written with idempotence off, so the broker can't recognise a retry of it |
+
+</details>
 
 The original log lines and the checks behind this table: [lab, producer ID -1](lab/README.md#4-results-minus-one).
 

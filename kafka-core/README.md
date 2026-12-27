@@ -47,6 +47,11 @@ For the broader repo architecture and core Kafka vocabulary, see the [root READM
 <a id="1-tech-stack"></a>
 ## <span style="color:hsl(230,80%,58%)">1. 🧰 <a name="h-01-tech-stack"><img src="images/icons/heading/README/01-tech-stack.svg" height="36" align="middle" alt="Tech stack"></a></span>
 
+<img src="images/tables/README/tech-stack.webp" width="860" alt="Table: Tech stack (Spring Boot, Spring Kafka, Apache Kafka clients, Kafka broker, Schema Registry, Avro + Confluent serializers, PostgreSQL, Flyway, Hibernate, Testcontainers, Kafka Connect, Logback, Kafdrop, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Tech stack -->
 | Piece | Version (as of 2026) | Used for |
 |---|---|---|
 | Spring Boot | 4.1.2 | all three apps (single default config, no profiles) |
@@ -63,6 +68,8 @@ For the broader repo architecture and core Kafka vocabulary, see the [root READM
 | Logback | via Spring Boot | console + rolling file logs (`logback-spring.xml`) |
 | Kafdrop | 4.3.0 | web UI on `localhost:9001`, Avro-aware |
 | Prometheus + Grafana | v3.15.0 / 13.2.3 (root compose) | metrics + the provisioned "Learning Kafka" dashboard |
+
+</details>
 
 ---
 
@@ -96,11 +103,18 @@ kafka-core/
 
 Kafka has only two node roles, set by `process.roles`: ***`broker`*** and ***`controller`***. Leader and follower are ***not broker types***. They are roles a broker plays *per partition*, so one broker can lead partition 0 and follow partition 1 at the same time.
 
+<img src="images/tables/README/the-kafka-cluster-3-brokers-kraft.webp" width="700" alt="Table: The Kafka cluster: 3 brokers, KRaft (kafka-core-kafka-1, kafka-core-kafka-2, kafka-core-kafka-3)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: The Kafka cluster: 3 brokers, KRaft -->
 | Container | Host port | Node id | Roles |
 |---|---|---|---|
 | `kafka-core-kafka-1` | `9092` | 1 | `broker,controller` |
 | `kafka-core-kafka-2` | `9093` | 2 | `broker,controller` |
 | `kafka-core-kafka-3` | `9094` | 3 | `broker,controller` |
+
+</details>
 
 - ***Controller quorum*** — all 3 nodes are voters (`KAFKA_CONTROLLER_QUORUM_VOTERS`). Raft elects ***one active controller***; the other two are hot standbys. A 3-voter quorum survives ***1*** node down.
 - ***Combined mode*** (`broker,controller` on every node) suits a laptop. Production usually runs 3 or 5 *dedicated* controllers separate from the brokers.
@@ -117,11 +131,17 @@ LeaderId: 3      ← active controller
 CurrentVoters: [1, 2, 3]
 ```
 
+<img src="images/tables/README/partition-leader-reads-writes-followers-copy-from.webp" width="700" alt="Table: Partition, Leader (reads + writes), Followers (copy from the leader) (P0, P1, P2)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
 | Partition | Leader (reads + writes) | Followers (copy from the leader) |
 |---|---|---|
 | P0 | broker 2 | brokers 3, 1 |
 | P1 | broker 3 | brokers 1, 2 |
 | P2 | broker 1 | brokers 2, 3 |
+
+</details>
 
 - ***Leaders are spread across brokers*** so the load is shared. Which broker leads which partition can differ from run to run.
 - ***Clients bootstrap from any broker*** (`localhost:9092` is enough; over `SASL_SSL` — [§11](#11-security-sasl-scram-over-tls)). The metadata response tells them every broker's address (`localhost:9092/9093/9094`), and they talk to each partition's leader directly.
@@ -153,6 +173,11 @@ Confluent Schema Registry's default compatibility mode for a new subject is **`B
 
 That is why the fields that could be missing in a record have a default:
 
+<img src="images/tables/README/that-is-why-the-fields-that-could-be-missing-in-a.webp" width="700" alt="Table: That is why the fields that could be missing in a record have a default (libraryEventId, nickName, status, country)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: That is why the fields that could be missing in a record have a default -->
 | Field            | Schema         | Default | Why it matters |
 |------------------|----------------|---------|----------------|
 | `libraryEventId` | `LibraryEvent` | `null`  | Optional by design; a reader that doesn't find it gets `null` instead of an error |
@@ -160,8 +185,15 @@ That is why the fields that could be missing in a record have a default:
 | `status`         | `CoffeeOrder`  | `"NEW"` | Same |
 | `country`        | `Address`      | `"USA"` | Same pattern one level down, inside `Store.address` |
 
+</details>
+
 The other modes, for contrast. None is configured here; `BACKWARD` applies because the compose file doesn't set `SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL`:
 
+<img src="images/tables/README/schema-evolution-and-compatibility-modes.webp" width="700" alt="Table: Schema evolution and compatibility modes (BACKWARD (default), FORWARD, FULL, *_TRANSITIVE variants, NONE)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Schema evolution and compatibility modes -->
 | Mode                    | Guarantee                                                                                      | Typical use |
 |-------------------------|------------------------------------------------------------------------------------------------|-------------|
 | `BACKWARD` (default)    | New schema can read data written with the previous schema                                      | Upgrade consumers before producers |
@@ -169,6 +201,8 @@ The other modes, for contrast. None is configured here; `BACKWARD` applies becau
 | `FULL`                  | Both of the above                                                                              | Producers and consumers upgrade in any order |
 | `*_TRANSITIVE` variants | Same guarantee checked against *all* previous versions, not just the last one                  | Long-lived topics with many schema revisions |
 | `NONE`                  | No compatibility checking                                                                      | Registry is just a schema store |
+
+</details>
 
 ***Try it:*** add a new required field (no `default`) to `LibraryEvent.avsc`, rebuild `schemas`, and send with the producer against a registry that already has the current version. The registry rejects the registration with `409 Conflict` (incompatible schema), because a consumer reading old data with the new schema could not fill in that field. This module's [`insomnia-collection.json`](insomnia-collection.json) has a *Schema Registry* folder with requests to view and change a subject's compatibility.
 
@@ -197,6 +231,11 @@ The NEW record (offset 0) is gone. `State v2` is still there because the newer `
 
 ***Ports***
 
+<img src="images/tables/README/ports.webp" width="700" alt="Table: Ports (events-producer, events-consumer-a, Kafka Connect REST API, Schema Registry, events-consumer-b, Kafka brokers, Kafdrop, PostgreSQL)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Ports -->
 | App / service | Port |
 |---|---|
 | `events-producer` | `8080` |
@@ -206,19 +245,26 @@ The NEW record (offset 0) is gone. `State v2` is still there because the newer `
 | `events-consumer-b` | `8086` |
 | Kafka brokers | `9092`, `9093`, `9094` |
 | Kafdrop | `9001` |
-| PostgreSQL | `5435` |
+| PostgreSQL | `5432` |
+
+</details>
 
 (`8082` belongs to `orders-kafka-streams` in the [`kafka-stream`](../kafka-stream/README.md) module.)
 
 ***Compose*** — `kafka-core/docker-compose.yml` is the single source of truth. The repo-root `docker-compose.yml` `include:`s it and adds Prometheus + Grafana; both use the Compose project name `kafka-core`, so running either manages the ***same*** containers and volumes:
 
+<img src="images/tables/README/ports-and-docker-compose.webp" width="779" alt="Table: Ports and docker compose (kafka-certs, kafka-1, kafka-2, kafka-3, kafka-init, schema-registry, postgres, debezium-plugin, outbox-slot-init, kafka-connect, kafka-connect-init, kafdrop, prometheus (root …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Ports and docker compose -->
 | Service | Port | Notes |
 |---|---|---|
 | `kafka-certs` | — | writes the dev CA, broker keystores and the truststore into `certs/` if missing, then exits ([§11](#11-security-sasl-scram-over-tls)) |
 | `kafka-1`, `kafka-2`, `kafka-3` | `9092`, `9093`, `9094` | `broker,controller`; RF 3, `min.insync.replicas=2`, 3 partitions by default, auto-create on; `__consumer_offsets` and `__transaction_state` RF 3 (`__transaction_state` min ISR 2) |
 | `kafka-init` | — | creates `library-events`, `library-events.retry`, `library-events.DLT`, `key-routing`, `coffee-orders` and the compacted `library-book-state` (3 partitions × RF 3, `min.insync.replicas=2`), creates the SCRAM users, prints layout and quorum, then exits |
 | `schema-registry` | `8085` | `cp-schema-registry:8.3.2`, schemas stored in `_schemas` |
-| `postgres` | `5435` | `postgres:19`, db/user/password `library`, `wal_level=logical` for Debezium |
+| `postgres` | `5432` | `postgres:19`, database `postgres`, user/password `admin`, `wal_level=logical` for Debezium |
 | `debezium-plugin` | — | downloads the Debezium PostgreSQL connector 3.7.0.Final once into the `kafka-core-connect-plugins` volume, then exits |
 | `outbox-slot-init` | — | creates the publication and the `coffee_outbox_slot` replication slot as soon as PostgreSQL is healthy, then exits |
 | `kafka-connect` | `8083` | Connect worker; installs the JDBC connector 10.9.9 on start and loads the Debezium plugin from the shared volume |
@@ -226,6 +272,8 @@ The NEW record (offset 0) is gone. `State v2` is still there because the newer `
 | `kafdrop` | `9001` | `kafdrop:4.3.0`, connected to Schema Registry (container port 9000; host 9000 is often taken by local dev servers) |
 | `prometheus` (root compose) | `9091` | `prometheus:v3.15.0`; scrapes the apps on the host via `host.docker.internal` (`extra_hosts: host-gateway` for plain Linux Docker) |
 | `grafana` (root compose) | `3001` | `grafana:13.2.3`, admin/admin; provisioned Prometheus datasource + the ***Learning Kafka*** dashboard (producer send rate and compression ratio, listener throughput/latency by result incl. retry/DLT containers, consumer lag, Streams threads/commit latency, HTTP, heap, Hikari, CPU) |
+
+</details>
 
 ---
 
@@ -307,6 +355,11 @@ K="docker exec -i kafka-core-kafka-1"          # any broker works
 B="--bootstrap-server kafka-1:29092"
 ```
 
+<img src="images/tables/README/kafka-cli-cheat-sheet.webp" width="704" alt="Table: Kafka CLI cheat sheet (Create a topic, List topics, Describe topics (leaders, replicas, ISR), Change min.insync.replicas, Delete a topic, Produce (no key), Produce with key (key:value per line), Consume from …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Kafka CLI cheat sheet -->
 | Task | Command |
 |---|---|
 | Create a topic | `$K kafka-topics $B --create --topic test-topic --partitions 3 --replication-factor 3` |
@@ -327,6 +380,8 @@ B="--bootstrap-server kafka-1:29092"
 | Read a segment file (the commit log) | `docker exec kafka-core-kafka-1 kafka-dump-log --files /var/lib/kafka/data/test-topic-0/00000000000000000000.log --print-data-log` |
 | Avro messages, decoded | `docker exec -it kafka-core-schema-registry kafka-avro-console-consumer $B --topic library-events --from-beginning --formatter-property schema.registry.url=http://localhost:8081` |
 
+</details>
+
 - ***Keys and partitions*** — the console producer hashes the key exactly like the Java client, so lines with the same key land on the same partition.
 - ***Console flags were renamed in Kafka 4*** — `--property` still works with a deprecation warning; the new names are `--reader-property` (producer) and `--formatter-property` (consumer).
 - ***Segment files*** exist on every replica, not only the leader — `kafka-dump-log` works on any broker that hosts the partition. It shows batch headers (base offset, record `count`, `compresscodec`, producer id, sequence, `isTransactional`) and each record's key and payload.
@@ -339,21 +394,35 @@ B="--bootstrap-server kafka-1:29092"
 
 Apps on your machine connect with ***`SASL_SSL`***: the connection is encrypted with ***TLS*** (the client checks the broker's certificate against a dev CA), then the client proves who it is with a ***SCRAM-SHA-512*** user name and password. Inside docker nothing changes: brokers, Schema Registry, Kafka Connect (with Debezium), Kafdrop and `kafka-init` keep talking plaintext on the private network (as of 2026, cp 8.3.2).
 
+<img src="images/tables/README/security-sasl-scram-over-tls-on-the-host-listener.webp" width="700" alt="Table: Security: SASL/SCRAM over TLS on the host listener (CONTROLLER, PLAINTEXT, EXTERNAL)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Security: SASL/SCRAM over TLS on the host listener -->
 | Listener | Address | Protocol | Used by |
 |---|---|---|---|
 | `CONTROLLER` | `kafka-N:29093` | `PLAINTEXT` | KRaft quorum |
 | `PLAINTEXT` | `kafka-N:29092` | `PLAINTEXT` | inter-broker, Schema Registry, Kafka Connect, Kafdrop, `kafka-init` |
 | `EXTERNAL` | `localhost:9092` / `9093` / `9094` | ***`SASL_SSL`***, `SCRAM-SHA-512` | the four apps |
 
+</details>
+
 ### <span style="color:hsl(137,80%,45%)">Certificates — `kafka-certs`</span>
 
 A one-shot compose service (keytool from the `cp-kafka` image) writes these into `kafka-core/certs/` (git-ignored), ***only if they are missing***:
 
+<img src="images/tables/README/certificates-kafka-certs.webp" width="700" alt="Table: Certificates — kafka-certs (ca.crt, ca.p12, kafka-N.keystore.p12, kafka.truststore.p12)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Certificates — kafka-certs -->
 | File | Content |
 |---|---|
 | `ca.crt`, `ca.p12` | the dev certificate authority (10 years); `ca.p12` holds its private key — dev only |
 | `kafka-N.keystore.p12` | broker N's key and certificate, signed by the CA: SAN `DNS:localhost, DNS:kafka-N`, `serverAuth` |
 | `kafka.truststore.p12` | the CA certificate — the only file the apps need |
+
+</details>
 
 - Store password `kafka-dev-secret` (`KAFKA_SSL_PASSWORD` overrides it). The truststore is written last, so its presence means a complete set; an interrupted run starts over.
 - ***Hostname verification stays on*** (`ssl.endpoint.identification.algorithm=https`, the client default): the brokers advertise `localhost`, which every broker certificate names.
@@ -376,11 +445,18 @@ KAFKA_LISTENER_NAME_EXTERNAL_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-1.k
 
 ### <span style="color:hsl(51,80%,45%)">Users — `kafka-init`</span>
 
+<img src="images/tables/README/users-kafka-init.webp" width="700" alt="Table: Users — kafka-init (events-producer, events-consumer, orders-streams)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Users — kafka-init -->
 | User | Dev password | App |
 |---|---|---|
 | `events-producer` | `events-producer-secret` | events-producer |
 | `events-consumer` | `events-consumer-secret` | events-consumer-a and -b |
 | `orders-streams` | `orders-streams-secret` | orders-streams-app |
+
+</details>
 
 ```bash
 kafka-configs --bootstrap-server kafka-1:29092 --alter --entity-type users --entity-name events-producer \
@@ -437,10 +513,17 @@ The CLI ran in a throwaway `confluentinc/cp-kafka:8.3.2` container with `--netwo
 
 ***Two broker roles fence zombies: the transaction coordinator (by producer epoch) and the group coordinator (by group generation).*** Neither is a separate broker type; each is the leader of a partition of an internal topic.
 
+<img src="images/tables/README/zombie-fencing-which-brokers-do-the-fencing-and-wh.webp" width="860" alt="Table: Zombie fencing: which brokers do the fencing, and what must the cluster provide? (Transaction coordinator, Group coordinator)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Zombie fencing: which brokers do the fencing, and what must the cluster provide? -->
 | Role | Chosen by | Fences with | Stored in |
 |---|---|---|---|
 | ***Transaction coordinator*** | leader of `__transaction_state` partition `hash(transactional.id) % 50` | the ***producer epoch***: `initTransactions()` with a known id bumps it and aborts the old instance's open transaction; requests with an older epoch fail with `ProducerFencedException` | `__transaction_state` (RF 3, `min.insync.replicas=2` here) |
 | ***Group coordinator*** | leader of `__consumer_offsets` partition `hash(group.id) % 50` | the ***generation***: offsets sent with `sendOffsetsToTransaction` by a member of an older generation are rejected (KIP-447) | `__consumer_offsets` (RF 3) |
+
+</details>
 
 - ***Cluster requirements*** — both internal topics replicated, so a coordinator failover keeps the epochs and generations. compose sets RF 3 for both ([§3](#3-the-kafka-cluster-3-brokers-kraft)); single-node test brokers need `transaction.state.log.replication.factor=1` and `min.isr=1`.
 - ***What it looks like*** — `ProducerFencedException` / `InvalidProducerEpochException` in the zombie app. Walk-throughs: [events-consumer §21.1](events-consumer-a/README.md#21-1-zombie-fencing-in-the-consumers) (consumers, which use transactions) and [events-producer §14.1](events-producer/README.md#14-1-zombie-fencing) (why the producer doesn't).
@@ -448,11 +531,18 @@ The CLI ran in a throwaway `confluentinc/cp-kafka:8.3.2` container with `--netwo
 <a id="12-2-you-stop-one-broker-then-a-second-what-still-works"></a>
 ### <span style="color:hsl(10,80%,58%)">12.2 🔥 You stop one broker, then a second. What still works?</span>
 
+<img src="images/tables/README/you-stop-one-broker-then-a-second-what-still-works.webp" width="860" alt="Table: You stop one broker, then a second. What still works? (3, 2, 1)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: You stop one broker, then a second. What still works? -->
 | Brokers up | Partition leaders | `acks=all` writes (`min.insync.replicas=2`) | Reads | Controller quorum (3 voters) |
 |---|---|---|---|---|
 | 3 | spread | ✅ | ✅ | ✅ |
 | 2 | moved to the survivors; ISR shrinks to 2 | ✅ — 2 replicas in sync | ✅ | ✅ — 2 of 3 is a majority |
 | 1 | still a leader where it is the last in-sync replica | ❌ `NotEnoughReplicasException`, retried until `delivery.timeout.ms` | ✅ from the remaining leader | ❌ no majority: no elections, no metadata changes |
+
+</details>
 
 - ***Try it*** — `docker stop kafka-core-kafka-2`, describe the topic ([§9](#9-inspecting-the-cluster-and-the-registry)), `docker start kafka-core-kafka-2`; the restarted broker catches up and rejoins the ISR.
 - ***Why `min.insync.replicas=2` and not 3*** — with 3, a single broker restart would stop every `acks=all` write.

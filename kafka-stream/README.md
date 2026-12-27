@@ -25,6 +25,11 @@ For the broader repo architecture, see the [root README](../README.md).
 <a id="1-tech-stack"></a>
 ## <span style="color:hsl(230,80%,58%)">1. 🧰 <a name="h-01-tech-stack"><img src="images/icons/heading/README/01-tech-stack.svg" height="36" align="middle" alt="Tech stack"></a></span>
 
+<img src="images/tables/README/tech-stack.webp" width="700" alt="Table: Tech stack (Spring Boot, Spring Kafka, Kafka Streams, Kafka broker, Logback, Tests)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Tech stack -->
 | Piece | Version (as of 2026) | Used for |
 |---|---|---|
 | Spring Boot | 4.1.2 | app, REST API, Actuator (single default config, no profiles) |
@@ -33,6 +38,8 @@ For the broader repo architecture, see the [root README](../README.md).
 | Kafka broker | the kafka-core cluster (`cp-kafka:8.3.2`, 3 brokers) | `orders`, `stores`, internal repartition/changelog topics |
 | Logback | via Spring Boot | console + rolling file (`logback-spring.xml`) |
 | Tests | `TopologyTestDriver`, `@EmbeddedKafka`, MockMvc | no Docker needed |
+
+</details>
 
 ---
 
@@ -94,6 +101,11 @@ Step by step, matching `orderTopology()` / `aggregateOrdersCountAndRevenue()`:
 
 Ten stores — five per order type:
 
+<img src="images/tables/README/ten-stores-five-per-order-type.webp" width="1000" alt="Table: Ten stores — five per order type (general_orders_count / restaurant_orders_count, general_orders_revenue / restaurant_orders_revenue, general_orders_count_window / restaurant_orders_count_window, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Ten stores — five per order type -->
 | Store name (general / restaurant) | Constant | Type | Value |
 |---|---|---|---|
 | `general_orders_count` / `restaurant_orders_count` | `*_ORDERS_COUNT` | key-value | [`Long`][Long] — running count |
@@ -101,6 +113,8 @@ Ten stores — five per order type:
 | `general_orders_count_window` / `restaurant_orders_count_window` | `*_ORDERS_COUNT_WINDOWS` | ***window*** | `Long` per store per 30 s window |
 | `general_orders_revenue_window` / `restaurant_orders_revenue_window` | `*_ORDERS_REVENUE_WINDOWS` | ***window*** | `TotalRevenue` per store per 30 s window |
 | `general_orders_revenue_with_address` / `restaurant_orders_revenue_with_address` | `*_ORDERS_REVENUE_WITH_ADDRESS` | key-value | `TotalRevenueWithAddress(totalRevenue, store)` |
+
+</details>
 
 Every store is backed by RocksDB on local disk (`state.dir`) and by a ***changelog topic*** in Kafka (`orders-kafka-streams-<store>-changelog`), so a restarted or moved instance rebuilds its state from Kafka.
 
@@ -156,11 +170,18 @@ revenueTable.join(storesTable, TotalRevenueWithAddress::new,
 
 A record can fail in three places: when it is read, while it is processed, and when a result is written. Kafka Streams has a separate handler for each, and `OrdersStreamsConfiguration` registers all three:
 
+<img src="images/tables/README/error-handling-three-handlers-for-three-failure-mo.webp" width="860" alt="Table: Error handling: three handlers for three failure modes (Reading: the bytes on orders or stores are not valid JSON for the Serde, Processing: an exception inside the topology, Writing: a result can't be …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Error handling: three handlers for three failure modes -->
 | What fails | Handler | What happens |
 |---|---|---|
 | ***Reading***: the bytes on `orders` or `stores` are not valid JSON for the [`Serde`][Serde] | [`RecoveringDeserializationExceptionHandler`][RecoveringDeserializationExceptionHandler] (Spring Kafka) with the `logAndSkipRecoverer` lambda | logs the record and skips it |
 | ***Processing***: an exception inside the topology | `StreamsProcessorCustomErrorHandler` ([`StreamsUncaughtExceptionHandler`][StreamsUncaughtExceptionHandler], set through [`StreamsBuilderFactoryBeanConfigurer`][StreamsBuilderFactoryBeanConfigurer]) | shuts the application down (`SHUTDOWN_APPLICATION`). Only a [`StreamsException`][StreamsException] whose cause says exactly `"Transient Error"` replaces the thread instead (`REPLACE_THREAD`) |
 | ***Writing***: a result can't be serialized or sent | `StreamsSerializationExceptionHandler` ([`ProductionExceptionHandler`][ProductionExceptionHandler]) | logs it, drops it and carries on (`RESUME`) |
+
+</details>
 
 The second row is the dangerous one. The failing record isn't marked as processed, so after a restart the application reads it again and stops again. That is why the topology filters out orders it can't use before they reach an aggregation ([§4](#4-the-topology-end-to-end), step 2).
 
@@ -175,6 +196,11 @@ Note what this module does ***not*** do: unlike `events-consumer-a` / `-b` in `k
 
 Spring's [`StreamsBuilderFactoryBean`][StreamsBuilderFactoryBean] exposes the running [`KafkaStreams`][KafkaStreams] instance, and `OrderStoreService` uses `KafkaStreams.store(StoreQueryParameters...)` to read a named store ***directly*** from the local RocksDB — no round-trip through Kafka, no separate database.
 
+<img src="images/tables/README/interactive-queries-orderstoreservice-orderscontro.webp" width="782" alt="Table: Interactive queries: OrderStoreService + OrdersController (GET /v1/orders/count/{orderType}, GET /v1/orders/count/{orderType}/location/{locationId}, GET /v1/orders/count/all, GET …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Interactive queries: OrderStoreService + OrdersController -->
 | Endpoint | Backing store | Behavior |
 |---|---|---|
 | `GET /v1/orders/count/{orderType}` | `<type>_orders_count` | All stores' counts for that order type |
@@ -187,16 +213,25 @@ Spring's [`StreamsBuilderFactoryBean`][StreamsBuilderFactoryBean] exposes the ru
 | `GET /v1/orders/windows/count` | both window count stores | Every type |
 | `GET /v1/orders/windows/revenue/{orderType}` | `<type>_orders_revenue_window` | Revenue per store per window |
 
+</details>
+
 `{orderType}` is `general` or `restaurant` (case-insensitive). The window endpoints take optional `from_time` / `to_time` (ISO local date-time, UTC), e.g. `?from_time=2026-10-14T05:47:00&to_time=2026-10-14T05:48:00`.
 
 ***Errors*** (RFC 9457 problem details, `OrdersExceptionHandler`):
 
+<img src="images/tables/README/errors-rfc-9457-problem-details-ordersexceptionhan.webp" width="700" alt="Table: Errors (RFC 9457 problem details, OrdersExceptionHandler) (Unknown orderType, from_time after to_time, from_time / to_time not a date-time, Store not queryable yet — Kafka Streams starting or rebalancing …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Errors (RFC 9457 problem details, OrdersExceptionHandler) -->
 | Situation | Status |
 |---|---|
 | Unknown `orderType`, `from_time` after `to_time` | `400` (`IllegalArgumentException`) |
 | `from_time` / `to_time` not a date-time | `400` (type mismatch) |
 | Store not queryable yet — Kafka Streams starting or rebalancing (`InvalidStateStoreException`) | ***`503`*** with `retryAfterSeconds: 5` — it is a `StreamsException`, not an `IllegalStateException`, so it needs its own handler |
 | `KafkaStreams` not created | `503` |
+
+</details>
 
 - ***Every store iterator is closed.*** `store.all()` / `fetchAll()` return a `KeyValueIterator` over native RocksDB memory; `OrderStoreService.collect()` drains it inside try-with-resources. (An earlier version wrapped it in a Java `Stream` with `onClose()` and never closed the stream, leaking one RocksDB iterator per request.)
 - ***One place knows the store names*** — `storeName(type, generalStore, restaurantStore)` picks the physical store from the `orderType`, so `OrdersController` never knows store names.
@@ -209,6 +244,11 @@ Spring's [`StreamsBuilderFactoryBean`][StreamsBuilderFactoryBean] exposes the ru
 
 One default `application.yml`, no profiles:
 
+<img src="images/tables/README/one-default-application-yml-no-profiles.webp" width="860" alt="Table: One default application.yml, no profiles (spring.kafka.bootstrap-servers, spring.kafka.security.protocol, spring.kafka.ssl.trust-store-, spring.kafka.properties.sasl., spring.kafka.streams.application-id, …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: One default application.yml, no profiles -->
 | Property | Value | Notes |
 |---|---|---|
 | `spring.kafka.bootstrap-servers` | `${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}` | any broker of the kafka-core cluster; `spring.kafka.streams.bootstrap-servers` points to the same value, so the topology and the admin client that creates the topics can't end up on different clusters |
@@ -216,6 +256,8 @@ One default `application.yml`, no profiles:
 | `spring.kafka.streams.application-id` | `orders-kafka-streams` | consumer group + prefix of internal topics |
 | `spring.kafka.streams.state-dir` | unset (→ `<tmp>/kafka-streams`) | where RocksDB keeps the stores |
 | `server.port` | `8082` | REST API + Actuator |
+
+</details>
 
 - ***`OrdersStreamsConfiguration` owns the Streams config.*** Its `KafkaStreamsConfiguration` bean replaces Boot's, so `spring.kafka.streams.properties.*` never reaches Kafka Streams — serdes (`String` defaults; records use `JacksonJsonSerde`), the exception handlers, `commit.interval.ms=1000` (§7), producer compression and `state.dir` are all set in that bean.
 - ***zstd compression*** — `producer.compression.type=zstd` (`StreamsConfig.producerPrefix`) compresses everything Streams writes: repartition, changelog and output topics. Each batch is compressed in the producer, before it is sent; Streams' producer already lingers 100 ms, so batches fill. Checked with `kafka-dump-log`: new `general_orders_count` changelog and repartition batches are `compresscodec: zstd` (older ones `none`). How batch compression works: [events-producer §7](../kafka-core/events-producer/README.md#7-custom-partitioner-and-compression).

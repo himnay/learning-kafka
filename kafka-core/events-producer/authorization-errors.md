@@ -31,6 +31,11 @@ Current ACLs for resource `ResourcePattern(resourceType=TOPIC, name=library-even
         (principal=User:events-producer, host=*, operation=WRITE, permissionType=ALLOW)
 ```
 
+<img src="images/tables/authorization-errors/how-a-broker-decides-who-may-do-what.webp" width="700" alt="Table: How a broker decides who may do what (resource, principal, host, operation, permission type)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: How a broker decides who may do what -->
 | Part | Meaning |
 |---|---|
 | resource | what is protected: a topic, a consumer group, the cluster. The name can be exact, a prefix, or `*` |
@@ -38,6 +43,8 @@ Current ACLs for resource `ResourcePattern(resourceType=TOPIC, name=library-even
 | host | the client's IP address, or `*` for any |
 | operation | `Read`, `Write`, `Describe`, `IdempotentWrite`, … or `All` |
 | permission type | `ALLOW` or `DENY` |
+
+</details>
 
 The user name is fixed when the client connects. With SASL it is the login name, so this repo's producer is `User:events-producer`. A client that doesn't log in is `User:ANONYMOUS`. With client certificates (mTLS) it comes from the certificate, which has [its own section](#6-user-name-from-a-certificate) because it goes wrong so often.
 
@@ -59,10 +66,17 @@ An idempotent producer (the default) sends three kinds of request, and the broke
 
 The refused request decides which exception you see:
 
+<img src="images/tables/authorization-errors/the-refused-request-decides-which-exception-you-se.webp" width="700" alt="Table: The refused request decides which exception you see (Metadata or Produce, InitProducerId)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: The refused request decides which exception you see -->
 | Refused request | Exception | What the producer does next |
 |---|---|---|
 | `Metadata` or `Produce` | `TopicAuthorizationException` | fails that send and carries on |
 | `InitProducerId` | `ClusterAuthorizationException` | fails the waiting sends and asks for an ID again, without a pause |
+
+</details>
 
 If no ACL matches the user at all, both the metadata and the ID are refused. The sends then fail with `TopicAuthorizationException`, while the log also fills with `Cluster authorization failed`.
 
@@ -104,6 +118,11 @@ The broker checks this permission only when a producer asks for an ID. The ID be
 
 What creates a producer in a Spring Boot app, and what the log shows:
 
+<img src="images/tables/authorization-errors/what-creates-a-producer-in-a-spring-boot-app-and-w.webp" width="700" alt="Table: What creates a producer in a Spring Boot app, and what the log shows (The first send() after the app started. Spring creates the producer then, not at startup, so the app starts cleanly, The instance …)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: What creates a producer in a Spring Boot app, and what the log shows -->
 | What happened | In the log |
 |---|---|
 | The first `send()` after the app started. Spring creates the producer then, not at startup, so the app starts cleanly | `Instantiated an idempotent producer.` |
@@ -111,6 +130,8 @@ What creates a producer in a Spring Boot app, and what the log shows:
 | A second `KafkaTemplate` with its own settings was used for the first time. This app has two producers: one for library events, one for key routing | another `clientId` |
 | Spring closed the old producer: `producerFactory.reset()`, `setMaxAge(…)` passed, or a send failed with `OutOfOrderSequenceException` | `Closing the Kafka producer…`, and for the exception `producer removed from cache` |
 | `setProducerPerThread(true)` and a new thread sent | one `clientId` per thread |
+
+</details>
 
 Spring numbers its client IDs (`events-producer-producer-1`, `-2`, …), so a higher number is a newer producer.
 
@@ -131,10 +152,17 @@ Here the user may not look up the topic (`Describe`) or not write to it (`Write`
 Principal = User:writer is Denied operation = WRITE from host = 127.0.0.1 on resource = Topic:LITERAL:library-events for request = Produce with resourceRefCount = 1 based on rule DefaultDeny
 ```
 
+<img src="images/tables/authorization-errors/the-topic-is-refused-topicauthorizationexception.webp" width="700" alt="Table: The topic is refused: TopicAuthorizationException (Describe: no ACL matches this user, Write on this topic only, for example it is granted on another topic)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: The topic is refused: TopicAuthorizationException -->
 | What is missing | What you see |
 |---|---|
 | `Describe`: no ACL matches this user | Every send fails before a record leaves the app. The client warns `The metadata response from the cluster reported a recoverable issue … {library-events=TOPIC_AUTHORIZATION_FAILED}`, and the producer ID is refused too |
 | `Write` on this topic only, for example it is granted on another topic | The producer gets its ID, then the broker refuses every record. Each failed send raises the epoch by one; the ID stays. The client itself logs nothing about it, but `KafkaTemplate` logs `Exception thrown when sending a message with key=…` at ERROR |
+
+</details>
 
 A producer that is already running recovers by itself once the permission is back.
 
@@ -153,11 +181,18 @@ This question narrows down the cause faster than any other, for both errors.
 
 **It sometimes fails: the permission exists, but not everywhere or not all the time.** Look at which instances fail:
 
+<img src="images/tables/authorization-errors/does-it-fail-always-or-only-sometimes.webp" width="700" alt="Table: Does it fail always, or only sometimes? (The same instance fails after every start, Random instances fail and stay failed until they restart, Several instances fail together, then all recover)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Does it fail always, or only sometimes? -->
 | What you see | What differs | Typical reason |
 |---|---|---|
 | The same instance fails after every start | the **instance** | it uses another certificate or password, or its IP address isn't allowed |
 | Random instances fail and stay failed until they restart | the **broker** | one broker has other values for `authorizer.class.name`, `super.users` or `ssl.principal.mapping.rules` |
 | Several instances fail together, then all recover | the **time** | an ACL was deleted and created again, often during a deploy |
+
+</details>
 
 Why does one different broker look random? A new producer asks whichever broker it picks first. If that one refuses, it asks again at once, and often gets the same broker. In the lab, 12 producers started against two brokers of which one refused: 4 got their ID at the first attempt, 4 were refused once and then reached the other broker without losing a send, and 4 stayed on the refusing broker and lost every send.
 
@@ -174,10 +209,17 @@ With mTLS the broker uses the client's certificate twice. First it checks that a
 
 The broker setting `ssl.principal.mapping.rules` can shorten the subject:
 
+<img src="images/tables/authorization-errors/the-broker-setting-ssl-principal-mapping-rules-can.webp" width="700" alt="Table: The broker setting ssl.principal.mapping.rules can shorten the subject (none (DEFAULT), RULE:^CN=([^,]+),.*$/$1/,DEFAULT)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: The broker setting ssl.principal.mapping.rules can shorten the subject -->
 | Rule on the broker | User name for subject `CN=events-producer, OU=payments, O=Acme, L=London, C=GB` |
 |---|---|
 | none (`DEFAULT`) | `User:CN=events-producer,OU=payments,O=Acme,L=London,C=GB` |
 | `RULE:^CN=([^,]+),.*$/$1/,DEFAULT` | `User:events-producer` |
+
+</details>
 
 Without a rule, the ACL must contain exactly that first text: CN first, no space after the commas. The trap is that the usual tools print the same subject in other forms, and an ACL copied from them never matches:
 

@@ -57,6 +57,11 @@ A **topic** is a named, ordered, immutable log of records. Kafka splits a topic 
 
 This repo declares its topics, mostly with Spring Kafka's [`TopicBuilder`][TopicBuilder], instead of relying on broker auto-create, so partition counts are explicit and version-controlled:
 
+<img src="images/tables/README/topics-and-partitions.webp" width="700" alt="Table: Topics and partitions (library-events, library-events.retry, library-events.DLT, library-book-state (compacted), key-routing, orders, stores, coffee-orders, coffee-orders-retry-0/1/2, coffee-orders-dlt)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Topics and partitions -->
 | Topic                | Partitions     | Declared in                                                                      |
 |----------------------|----------------|----------------------------------------------------------------------------------|
 | `library-events`     | 3              | `kafka-core/events-producer/.../config/AutoCreateConfig.java`                    |
@@ -66,6 +71,8 @@ This repo declares its topics, mostly with Spring Kafka's [`TopicBuilder`][Topic
 | `stores`             | 2              | `kafka-stream/orders-streams-app/.../config/OrdersStreamsConfiguration.java`     |
 | `coffee-orders`      | 3              | `kafka-core/docker-compose.yml` (`kafka-init`); written by the Debezium outbox   |
 | `coffee-orders-retry-0/1/2`, `coffee-orders-dlt` | 3 | created by `@RetryableTopic` on `CoffeeOrdersConsumer` |
+
+</details>
 
 The **key** a producer assigns to a record determines which partition it lands on (`hash(key) % numPartitions`, by default). `LibraryEventProducer` keys every record by `libraryEventId` (an [`Integer`][Integer]; a new event has no id yet, so its key is `null` and the client picks the partition); `OrdersTopology` re-keys the incoming order stream by `locationId` via `.selectKey((key, order) -> order.locationId())` specifically so that all orders for the same store land on the same partition — which is what makes per-store aggregation with a local state store possible ([kafka-stream §4](kafka-stream/README.md#4-the-topology-end-to-end)).
 
@@ -98,11 +105,18 @@ kafka-core shows group membership across ***two separate apps***: `events-consum
 
 ### <span style="color:hsl(222,80%,58%)">Delivery semantics: at-least-once, at-most-once, exactly-once</span>
 
+<img src="images/tables/README/delivery-semantics-at-least-once-at-most-once-exac.webp" width="700" alt="Table: Delivery semantics: at-least-once, at-most-once, exactly-once (At-most-once, At-least-once, Exactly-once (EOS))">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Delivery semantics: at-least-once, at-most-once, exactly-once -->
 | Semantic           | Guarantee                               | Cost                                                                                            |
 |--------------------|-----------------------------------------|-------------------------------------------------------------------------------------------------|
 | At-most-once       | Each record delivered zero or one times | Commit offset *before* processing — a crash mid-processing loses the record                     |
 | At-least-once      | Each record delivered one or more times | Commit offset *after* processing — a crash before commit causes redelivery (must be idempotent) |
 | Exactly-once (EOS) | Each record has effect exactly once     | Requires idempotent producer + transactions across the read-process-write cycle                 |
+
+</details>
 
 What this codebase guarantees:
 
@@ -144,6 +158,11 @@ A failure that ***can*** go away takes another path. When PostgreSQL or Schema R
 <a id="tech-stack"></a>
 ## <span style="color:hsl(189,80%,58%)">4. 🧰 <a name="h-04-tech-stack"><img src="images/icons/heading/README/04-tech-stack.svg" height="36" align="middle" alt="Tech Stack"></a></span>
 
+<img src="images/tables/README/tech-stack.webp" width="860" alt="Table: Tech Stack (Language, Framework, Messaging, Schema, Streams, Persistence, Logging, Observability, API Docs, Testing, Build, UI)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Tech Stack -->
 | Concern       | Technology                                                                      |
 |---------------|---------------------------------------------------------------------------------|
 | Language      | Java 27 with virtual threads (Project Loom)                                     |
@@ -159,27 +178,53 @@ A failure that ***can*** go away takes another path. When PostgreSQL or Schema R
 | Build         | Maven 3.9 (multi-module)                                                        |
 | UI            | Kafdrop (topic browser)                                                         |
 
+</details>
+
 ---
 
 <a id="gang-of-four-design-patterns-applied"></a>
 ## <span style="color:hsl(327,80%,58%)">5. 🏗️ <a name="h-05-gang-of-four-design-patterns-applied"><img src="images/icons/heading/README/05-gang-of-four-design-patterns-applied.svg" height="36" align="middle" alt="Gang of Four Design Patterns Applied"></a></span>
 
 ### <span style="color:hsl(104,80%,58%)">Creational</span>
+
+<img src="images/tables/README/creational.webp" width="700" alt="Table: Creational (Factory Method, Builder)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Creational -->
 | Pattern            | Where                                                                                                                                                            |
 |--------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Factory Method** | [`@Bean`][Bean] methods in `LibraryEventsConsumerConfig`, `AutoCreateConfig`, `OrdersStreamsConfiguration` — Spring's IoC container is the concrete factory      |
 | **Builder**        | `Book`, `LibraryEvent` records use Lombok [`@Builder`][Builder] to set only the fields a call needs |
 
+</details>
+
 ### <span style="color:hsl(242,80%,58%)">Structural</span>
+
+<img src="images/tables/README/structural.webp" width="700" alt="Table: Structural (Decorator)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Structural -->
 | Pattern       | Where                                                                                                                                                                                              |
 |---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Decorator** | `ErrorHandlingDeserializer` wraps `KafkaAvroDeserializer`: same interface, but bytes that can't be read become an exception the listener container can handle instead of a consumer that is stuck |
 
+</details>
+
 ### <span style="color:hsl(19,80%,58%)">Behavioural</span>
+
+<img src="images/tables/README/behavioural.webp" width="700" alt="Table: Behavioural (Strategy, Observer)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Behavioural -->
 | Pattern             | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 |---------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Strategy**        | One interface, exchangeable implementations: `RetryRouter` ([`ConsumerRecordRecoverer`][ConsumerRecordRecoverer]) decides what happens to a failed record, `KeySubstringPartitioner` (Kafka's `Partitioner`) picks the partition, `OrderTimeStampExtractor` (`TimestampExtractor`) decides which time counts, and `StreamsProcessorCustomErrorHandler` ([`StreamsUncaughtExceptionHandler`][StreamsUncaughtExceptionHandler]) what happens when a stream thread dies |
 | **Observer**        | `LibraryEventsConsumer` annotated with [`@KafkaListener`][KafkaListener] — Spring Kafka registers it as an observer that reacts to each Kafka record                                                                                                                                                                                                                                                                                                                                |
+
+</details>
 
 ---
 
@@ -194,16 +239,23 @@ docker compose up -d
 
 The root `docker-compose.yml` `include:`s [`kafka-core/docker-compose.yml`](kafka-core/docker-compose.yml) — the single definition of the Kafka stack — and adds Prometheus and Grafana. Both files use the Compose project name `kafka-core`, so `docker compose up -d` here or in `kafka-core/` manages the ***same*** containers and volumes (run `kafka-core/` alone if you don't need the observability pair).
 
+<img src="images/tables/README/start-the-infrastructure.webp" width="860" alt="Table: Start the infrastructure (Kafka (KRaft, 3 brokers), Schema Registry, PostgreSQL, Kafka Connect, Kafdrop (Kafka UI), Prometheus, Grafana, Swagger UI (producer))">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Start the infrastructure -->
 | Service | URL / port | Notes |
 |---|---|---|
 | Kafka (KRaft, 3 brokers) | `localhost:9092`, `9093`, `9094` | `broker,controller` on each node; topics and SCRAM users created by `kafka-init`; ***SASL_SSL*** for apps on the host ([kafka-core §11](kafka-core/README.md#11-security-sasl-scram-over-tls)) |
 | Schema Registry | http://localhost:8085 | Avro schemas |
-| PostgreSQL | `localhost:5435` (library/library) | consumer data, idempotency table, Connect replica, coffee outbox (`wal_level=logical`) |
+| PostgreSQL | `localhost:5432` (admin/admin) | consumer data, idempotency table, Connect replica, coffee outbox (`wal_level=logical`) |
 | Kafka Connect | http://localhost:8083 | JDBC sink → `events` table; Debezium outbox → `coffee-orders` |
 | Kafdrop (Kafka UI) | http://localhost:9001 | Avro-aware |
 | Prometheus | http://localhost:9091 | scrapes the apps via `host.docker.internal` |
 | Grafana | http://localhost:3001 (admin/admin) | ***Learning Kafka*** dashboard, provisioned |
 | Swagger UI (producer) | http://localhost:8080/swagger-ui.html | |
+
+</details>
 
 ### <span style="color:hsl(72,80%,58%)">2. Build all modules</span>
 
@@ -314,14 +366,26 @@ Response `201 Created` for `/partitions/2`: `{"key": "order-VIP-1002", "matchedS
 
 All modules expose Actuator endpoints:
 
+<img src="images/tables/README/all-modules-expose-actuator-endpoints.webp" width="700" alt="Table: All modules expose Actuator endpoints (/actuator/health, /actuator/prometheus, /actuator/info)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: All modules expose Actuator endpoints -->
 | Endpoint               | Description                      |
 |------------------------|----------------------------------|
 | `/actuator/health`     | Liveness and readiness           |
 | `/actuator/prometheus` | Prometheus metrics scrape target |
 | `/actuator/info`       | Application metadata             |
 
+</details>
+
 Prometheus (root compose, `localhost:9091`) scrapes `/actuator/prometheus` of the producer (8080), consumer-a (8081), consumer-b (8086) and the Streams app (8082) on the host. Grafana (`localhost:3001`, admin/admin) is provisioned with the Prometheus datasource and the ***Learning Kafka*** dashboard (folder *Learning Kafka*):
 
+<img src="images/tables/README/observability.webp" width="700" alt="Table: Observability (Apps, Producers, Consumers, Kafka Streams, JVM, HTTP and database)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Observability -->
 | Row | Panels |
 |---|---|
 | Apps | scrape targets UP/DOWN |
@@ -329,6 +393,8 @@ Prometheus (root compose, `localhost:9091`) scrapes `/actuator/prometheus` of th
 | Consumers | records processed per second ***by result*** (every listener container, incl. retry and DLT); listener processing time; consumer lag; records fetched per second |
 | Kafka Streams | stream threads alive/failed; commit latency |
 | JVM, HTTP and database | HTTP requests per second; heap; Hikari connections in use; process CPU |
+
+</details>
 
 Every panel query was checked against live Prometheus data. The dashboard is a JSON file in `docker/grafana/provisioning/dashboards/` (read-only in the UI — edit the file).
 
@@ -363,12 +429,19 @@ mvn test
 cd kafka-core && mvn test
 ```
 
+<img src="images/tables/README/running-tests.webp" width="700" alt="Table: Running Tests (kafka-core/schemas, kafka-core/events-producer, kafka-core/events-consumer-a / -b, kafka-stream/orders-streams-app)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Running Tests -->
 | Module | Tests |
 |---|---|
 | `kafka-core/schemas` | 5 — base-event metadata (Java ↔ Avro) |
 | `kafka-core/events-producer` | 56 — incl. the key-substring partitioner and VIP rule, the coffee outbox against a real PostgreSQL (logical decoding) and its startup checks, key routing end to end, explicit partitions, and a compression test (500-event burst, `compression-rate-avg` < 0.5) |
 | `kafka-core/events-consumer-a` / `-b` | 54 each (b on the KIP-848 protocol) — incl. the retry topic, a real database outage and the scheduled drain |
 | `kafka-stream/orders-streams-app` | 25 — topology incl. windows (and their retention) and the stores join, REST layer, Spring/EmbeddedKafka integration, config (zstd producer) |
+
+</details>
 
 Most Kafka integration tests use [`@EmbeddedKafka`][EmbeddedKafka] and Confluent's in-memory `mock://` Schema Registry. The kafka-core producer and consumer tests also need Docker: they run against a real PostgreSQL via Testcontainers, and `LibraryEventsConsumerContainerTest` also uses a real `cp-kafka:8.3.2` broker ([`ConfluentKafkaContainer`][ConfluentKafkaContainer]).
 

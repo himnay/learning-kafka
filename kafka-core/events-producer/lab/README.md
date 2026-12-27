@@ -39,6 +39,11 @@ Two brokers, user `writer`, sends to `library-events`. "Refused" means the broke
 
 **Which ACLs are enough (K1)**
 
+<img src="images/tables/README/results-with-a-login-name-sasl.webp" width="860" alt="Table: Results with a login name (SASL) (K1.1, K1.2, K1.3, K1.4, K1.5, K1.6–K1.10, K1.11, K1.12, K1.13, K1.14)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Results with a login name (SASL) -->
 | Test | The user has | Producer ID | Sends |
 |---|---|---|---|
 | K1.1 | `Read` + `Describe`, like a consumer | refused | `ClusterAuthorizationException` |
@@ -52,9 +57,15 @@ Two brokers, user `writer`, sends to `library-events`. "Refused" means the broke
 | K1.13 | `Write`, but both brokers say no to "`Write` on any topic?" | refused | `ClusterAuthorizationException` |
 | K1.14 | as K1.13, plus `IdempotentWrite` on the cluster | issued | OK |
 
+</details>
+
 During all of K1 the brokers logged 9 refusals at INFO: 3 `Describe` (K1.5) and 6 `Write` (K1.11, K1.12). None was for `InitProducerId`.
 
 **What a producer does over time (K2–K6)**
+
+<img src="images/tables/README/test-setup-kafka-clients-3-9-2-kafka-clients-4-2-2.webp" width="860" alt="Table: Test, Setup, kafka-clients 3.9.2, kafka-clients 4.2.2 (K2, K3.1, K3.2, K4, K5, K6.1, K6.2)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
 
 | Test | Setup | kafka-clients 3.9.2 | kafka-clients 4.2.2 |
 |---|---|---|---|
@@ -68,6 +79,8 @@ During all of K1 the brokers logged 9 refusals at INFO: 3 `Describe` (K1.5) and 
 | K6.1 | `Write` removed for about 3 s, running producer | 6 sends failed with `TopicAuthorizationException`; same ID, epoch 0 → 6 | the same |
 | K6.2 | the same gap, producer created in it | 6 sends failed with `ClusterAuthorizationException`; 81,872 refusals; then OK | 6 sends failed; 61,307 refusals; then OK |
 
+</details>
+
 ---
 
 <a id="3-results-mtls"></a>
@@ -75,6 +88,11 @@ During all of K1 the brokers logged 9 refusals at INFO: 3 `Describe` (K1.5) and 
 
 One broker, certificate subject `CN=events-producer, OU=payments, O=Acme, L=London, C=GB`. The user has `Write` + `Describe` unless noted. Both client versions gave the same outcome.
 
+<img src="images/tables/README/results-with-a-client-certificate-mtls.webp" width="860" alt="Table: Results with a client certificate (mTLS) (M1, M2, M3, M4, M5, M6, M7, M8)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Results with a client certificate (mTLS) -->
 | Test | Mapping rule on the broker | ACL for | Result |
 |---|---|---|---|
 | M1 | none | `User:events-producer` | refused |
@@ -85,6 +103,8 @@ One broker, certificate subject `CN=events-producer, OU=payments, O=Acme, L=Lond
 | M6 | keep the CN | `User:events-producer`, only `Read` + `Describe` | refused; the broker log at `DEBUG` shows nothing about it |
 | M7 | keep the CN | as M5, plus `IdempotentWrite` on the cluster | OK; the log shows `Allowed operation = IDEMPOTENT_WRITE … for request = InitProducerId` |
 | M8 | keep the CN | as M6, broker log at `TRACE` | refused; each refusal logs two lines: `IDEMPOTENT_WRITE` on the cluster, and `WRITE` on topic `hardcode` |
+
+</details>
 
 In M1–M3 the sends fail with `TopicAuthorizationException`, because no ACL matches the user. The broker log shows the name it saw:
 
@@ -99,12 +119,19 @@ Principal = User:CN=events-producer,OU=payments,O=Acme,L=London,C=GB is Denied o
 
 These checks belong to [README §14.12](../README.md#14-12-producer-id-minus-one). They were run by hand on one 4.2.2 broker with kafka-clients 3.9.2 and are not part of `lab.sh`.
 
+<img src="images/tables/README/results-for-producer-id-1.webp" width="700" alt="Table: Results for producer ID -1 (refused, idempotence off, idempotence on, epoch limit)">
+
+<details><summary>Table as text (to search, copy and use the links)</summary>
+
+<!-- title: Results for producer ID -1 -->
 | Check | The user has | Result |
 |---|---|---|
 | refused | `Describe` on `library-events` | 1,835 requests in 0.3 s; every request and every answer carried `producerId=-1` |
 | idempotence off | `Describe` + `Write` | 3 sends OK; their batches have `producerId: -1` |
 | idempotence on | the same | first answer `errorCode=14` (the broker was still starting) with `-1`, then ID `0`; batches have `producerId: 0`, sequences 0 to 2 |
 | epoch limit | `Describe` on `library-events`, `Write` on `key-routing` | 32,772 refused sends in 2.3 s: ID `1` with epochs 0 to 32767, then `-1`, then ID `2` with epochs 0 to 4 |
+
+</details>
 
 The epoch limit in the log:
 
