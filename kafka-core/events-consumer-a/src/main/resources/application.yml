@@ -58,9 +58,9 @@ spring:
         max.in.flight.requests.per.connection: 5   # <= 5 keeps ordering with idempotence
   # ── Database ──────────────────────────────────────────────────────────────
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5435}/${POSTGRES_DB:library}
-    username: ${POSTGRES_USER:library}
-    password: ${POSTGRES_PASSWORD:library}
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:postgres}
+    username: ${POSTGRES_USER:admin}
+    password: ${POSTGRES_PASSWORD:admin}
     hikari:
       # fail fast while PostgreSQL is down (default 30 s): 3 attempts take seconds, then the record
       # moves on to the retry topic instead of stalling the listener past max.poll.interval.ms

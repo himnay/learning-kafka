@@ -46,9 +46,9 @@ spring:
         schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085}
   # ── Database: coffee orders are stored with their outbox event (schema coffee) ──
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5435}/${POSTGRES_DB:library}
-    username: ${POSTGRES_USER:library}
-    password: ${POSTGRES_PASSWORD:library}
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:postgres}
+    username: ${POSTGRES_USER:admin}
+    password: ${POSTGRES_PASSWORD:admin}
   flyway:
     # the producer owns its own schema, with its own Flyway history, next to the consumers' tables
     schemas: coffee
